@@ -1,7 +1,7 @@
 'use strict';
-// Nur für Entwicklung und automatische Oberflächentests: stellt die Oberfläche samt Engine
-// über einen lokalen HTTP-Server bereit, damit sie sich ohne Electron in einem Headless-Browser
-// prüfen lässt. Die ausgelieferte App verwendet diesen Server nicht.
+// Development and automated UI tests only: serves the UI together with the engine
+// through a local HTTP server so it can be checked in a headless browser without Electron.
+// The shipped app does not use this server.
 const http = require('http');
 const fs = require('fs');
 const os = require('os');
@@ -30,8 +30,8 @@ function start(opts) {
         const e = new Error(r.error); if (r.code) e.code = r.code; throw e;
       },
       on: (name, cb) => { (listeners[name] = listeners[name] || []).push(cb); },
-      pickFolder: async () => window.__pick || cfg.pickRoot || window.prompt('Ordnerpfad'),
-      reveal: async () => true, setTheme: () => {}, pathForFile: () => null,
+      pickFolder: async () => window.__pick || cfg.pickRoot || window.prompt('Folder path'),
+      reveal: async () => true, setTheme: () => {}, setLang: () => {}, pathForFile: () => null,
       openSample: cfg.sampleRoot ? async () => cfg.sampleRoot : undefined,
     };
   }.toString() + ')(' + JSON.stringify({ platform: opts.platform || 'linux', initialRoot: opts.initialRoot || null, pickRoot: opts.pickRoot || null, sampleRoot: opts.sampleRoot || null }) + ');';

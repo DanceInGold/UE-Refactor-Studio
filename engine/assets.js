@@ -1,8 +1,9 @@
 'use strict';
-// Liest die Namenstabellen von .uasset/.umap-Dateien. Unreal speichert darin jeden Namen
-// (Funktionen, Eigenschaften, Klassen, Pfade), den ein Asset verwendet – unabhängig von der
-// Engine-Version als Folge von [int32 Länge][Zeichen][0][4 Byte Hash]. Die Tabelle wird über
-// dieses Muster gefunden, ohne den versionsabhängigen Datei-Header auszuwerten.
+// Reads the name tables of .uasset/.umap files. Unreal stores every name an asset uses in there
+// (functions, properties, classes, paths) – independent of the engine version – as a sequence of
+// [int32 length][characters][0][4 byte hash]. The table is located through
+// this pattern, without interpreting the version-dependent file header.
+const { T } = require('./i18n');
 const fs = require('fs');
 const path = require('path');
 
@@ -59,7 +60,7 @@ function readNameTable(file) {
       if (start >= 0) break;
     }
     if (start < 0) {
-      // Keine Tabelle erkannt (z. B. gecooktes Asset): Rohtext als Notlösung
+      // no table recognised (e.g. cooked asset): raw text as a fallback
       const rawLen = Math.min(size, 512 * 1024);
       if (buf.length < rawLen) { const nb = Buffer.alloc(rawLen); fs.readSync(fd, nb, 0, rawLen, 0); buf = nb; }
       return { names: null, raw: buf.toString('latin1').toLowerCase() };
@@ -73,17 +74,17 @@ function readNameTable(file) {
       if (names.length > 400000) break;
     }
     return { names, raw: null };
-  } catch (e) { return null; } finally { try { fs.closeSync(fd); } catch (e2) { /* egal */ } }
+  } catch (e) { return null; } finally { try { fs.closeSync(fd); } catch (e2) { /* ignore */ } }
 }
 
 function assetKind(file, set) {
   if (/\.umap$/i.test(file)) return 'Level';
-  if (set.has('widgetblueprintgeneratedclass')) return 'Widget-Blueprint';
-  if (set.has('animblueprintgeneratedclass')) return 'Anim-Blueprint';
+  if (set.has('widgetblueprintgeneratedclass')) return 'Widget Blueprint';
+  if (set.has('animblueprintgeneratedclass')) return 'Anim Blueprint';
   if (set.has('blueprintgeneratedclass')) return 'Blueprint';
   if (set.has('datatable')) return 'DataTable';
-  if (set.has('userdefinedstruct')) return 'Struct-Asset';
-  if (set.has('userdefinedenum')) return 'Enum-Asset';
+  if (set.has('userdefinedstruct')) return 'Struct asset';
+  if (set.has('userdefinedenum')) return 'Enum asset';
   return 'Asset';
 }
 
@@ -153,11 +154,11 @@ class AssetIndex {
       } else continue;
       let level = 'low';
       const evidence = [];
-      if (nameHit) evidence.push('Name „' + (q.names[names.indexOf(nameHit)]) + '“');
-      else evidence.push('Name „' + (q.weak[weak.indexOf(weakHit)]) + '“ (ohne Enum-Bezug)');
-      if (ownerHit) evidence.push('Klasse „' + q.owners[owners.indexOf(ownerHit)] + '“');
-      if (scriptHit) evidence.push('Modul ' + q.script);
-      if (a.raw) { level = ownerHit && scriptHit ? 'medium' : 'low'; evidence.push('nur Rohtext-Suche'); }
+      if (nameHit) evidence.push(T('Name “') + (q.names[names.indexOf(nameHit)]) + T('”'));
+      else evidence.push(T('Name “') + (q.weak[weak.indexOf(weakHit)]) + T('” (without enum context)'));
+      if (ownerHit) evidence.push(T('Class “') + q.owners[owners.indexOf(ownerHit)] + T('”'));
+      if (scriptHit) evidence.push((T('Module') + ' ') + q.script);
+      if (a.raw) { level = ownerHit && scriptHit ? 'medium' : 'low'; evidence.push(T('raw text search only')); }
       else if (!nameHit) level = scriptHit ? 'medium' : 'low';
       else if (typeQuery) level = scriptHit ? 'high' : (nameHit.length >= 8 ? 'medium' : 'low');
       else if (ownerHit && (scriptHit || !script)) level = 'high';

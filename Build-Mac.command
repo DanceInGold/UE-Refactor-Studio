@@ -1,22 +1,22 @@
 #!/bin/bash
-# UE Refactor Studio als macOS-App bauen (.dmg fuer Apple Silicon und Intel). Muss auf einem Mac laufen.
+# Build UE Refactor Studio as a macOS app (.dmg for Apple Silicon and Intel). Has to run on a Mac.
 cd "$(dirname "$0")" || exit 1
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 if ! command -v node >/dev/null 2>&1; then
-  echo "Node.js wurde nicht gefunden. Bitte die LTS-Version von https://nodejs.org installieren."
-  read -r -p "Eingabetaste zum Schliessen ..."
+  echo "Node.js was not found. Please install the LTS version from https://nodejs.org."
+  read -r -p "Press Enter to close ..."
   exit 1
 fi
 if [ ! -d node_modules/electron-builder ]; then
-  npm install || { echo "Die Installation ist fehlgeschlagen."; read -r -p "Eingabetaste ..."; exit 1; }
+  npm install || { echo "The installation failed."; read -r -p "Press Enter ..."; exit 1; }
 fi
-npm test || { echo "Die Tests sind fehlgeschlagen - es wird nichts gebaut."; read -r -p "Eingabetaste ..."; exit 1; }
-# Ohne Apple-Entwicklerzertifikat: zuerst mit Ad-hoc-Signatur, sonst ganz ohne Signatur bauen.
+npm test || { echo "The tests failed - nothing is built."; read -r -p "Press Enter ..."; exit 1; }
+# Without an Apple developer certificate: try an ad-hoc signature first, otherwise build unsigned.
 export CSC_IDENTITY_AUTO_DISCOVERY=false
-if ! npx electron-builder --mac -c.mac.identity=-; then
-  echo "Ad-hoc-Signatur nicht moeglich - baue ohne Signatur ..."
-  npx electron-builder --mac -c.mac.identity=null || { echo "Der Build ist fehlgeschlagen."; read -r -p "Eingabetaste ..."; exit 1; }
+if ! npx electron-builder --mac --publish never -c.mac.identity=-; then
+  echo "Ad-hoc signing is not available - building without a signature ..."
+  npx electron-builder --mac --publish never -c.mac.identity=null || { echo "The build failed."; read -r -p "Press Enter ..."; exit 1; }
 fi
 echo
-echo "Fertig. Die .dmg-Dateien liegen im Ordner dist."
+echo "Done. The .dmg files are in the dist folder."
 open dist

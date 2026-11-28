@@ -2,7 +2,7 @@
 	"FileVersion": 3,
 	"EngineAssociation": "5.4",
 	"Category": "",
-	"Description": "Beispielprojekt fuer UE Refactor Studio",
+	"Description": "Sample project for UE Refactor Studio",
 	"Modules": [
 		{
 			"Name": "DemoProject",

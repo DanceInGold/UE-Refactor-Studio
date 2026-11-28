@@ -31,11 +31,11 @@ void UHealthComponent::ApplyDamage(const FDamageInfo& Info)
 		return;
 	}
 	const float OldHealth = Health;
-	// Health darf nie unter 0 fallen
+	// Health must never drop below 0
 	Health = FMath::Clamp(Health - Info.Amount, 0.f, MaxHealth);
 	TimeSinceDamage = 0.f;
 	OnHealthChanged.Broadcast(Health, Health - OldHealth);
-	UE_LOG(LogDemo, Log, TEXT("Health ist jetzt %f"), Health);
+	UE_LOG(LogDemo, Log, TEXT("Health is now %f"), Health);
 	if (Health <= 0.f)
 	{
 		HandleDeath(Info.Instigator);
@@ -49,7 +49,7 @@ float UHealthComponent::GetHealthPercent() const
 
 void UHealthComponent::HandleDeath_Implementation(AActor* Killer)
 {
-	UE_LOG(LogDemo, Warning, TEXT("%s wurde besiegt"), *GetNameSafe(GetOwner()));
+	UE_LOG(LogDemo, Warning, TEXT("%s was defeated"), *GetNameSafe(GetOwner()));
 }
 
 void UHealthComponent::ServerHeal_Implementation(float Amount)

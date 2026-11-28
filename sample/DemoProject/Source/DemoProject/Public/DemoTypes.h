@@ -7,11 +7,11 @@ DECLARE_LOG_CATEGORY_EXTERN(LogDemo, Log, All);
 
 #define DEMO_MAX_COMBO 3
 
-/** Zustand eines Charakters. */
+/** State of a character. */
 UENUM(BlueprintType)
 enum class EDemoState : uint8
 {
-	Idle UMETA(DisplayName = "Wartet"),
+	Idle UMETA(DisplayName = "Waiting"),
 	Fighting,
 	Stunned,
 	Dead
@@ -28,7 +28,7 @@ namespace EDemoTeam
 	};
 }
 
-/** Beschreibt einen einzelnen Treffer. */
+/** Describes a single hit. */
 USTRUCT(BlueprintType)
 struct DEMOPROJECT_API FDamageInfo
 {

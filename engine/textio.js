@@ -1,5 +1,5 @@
 'use strict';
-// Liest und schreibt Quelltext so, dass Kodierung, BOM und Zeilenenden unverändert bleiben.
+// Reads and writes source text so that encoding, BOM and line endings stay unchanged.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -37,7 +37,7 @@ function writeAtomic(file, buf) {
   const tmp = path.join(path.dirname(file), '.' + path.basename(file) + '.uers-tmp');
   fs.writeFileSync(tmp, buf);
   try { fs.renameSync(tmp, file); }
-  catch (e) { try { fs.unlinkSync(tmp); } catch (e2) { /* egal */ } throw e; }
+  catch (e) { try { fs.unlinkSync(tmp); } catch (e2) { /* ignore */ } throw e; }
 }
 
 function writeText(file, text, enc) { writeAtomic(file, encode(text, enc)); }

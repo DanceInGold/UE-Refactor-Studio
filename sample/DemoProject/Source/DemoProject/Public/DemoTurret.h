@@ -6,7 +6,7 @@
 
 class ADemoEnemy;
 
-/** Geschützturm. Hat eigene Lebenspunkte, unabhängig von UHealthComponent. */
+/** Turret. Has its own hit points, independent of UHealthComponent. */
 UCLASS()
 class DEMOPROJECT_API ADemoTurret : public AActor
 {

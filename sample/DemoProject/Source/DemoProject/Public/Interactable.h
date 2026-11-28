@@ -10,7 +10,7 @@ class UInteractable : public UInterface
 	GENERATED_BODY()
 };
 
-/** Alles, womit der Spieler interagieren kann. */
+/** Anything the player can interact with. */
 class DEMOPROJECT_API IInteractable
 {
 	GENERATED_BODY()

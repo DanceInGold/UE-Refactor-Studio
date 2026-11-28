@@ -1,10 +1,12 @@
 'use strict';
-// Fassade zwischen Oberfläche und Engine. Alle Rückgaben sind reine Daten (JSON-fähig),
-// damit dieselbe Schnittstelle über Electron-IPC und über den Test-Server läuft.
+// Facade between UI and engine. Everything returned is plain data (JSON-safe),
+// so the same interface works over Electron IPC and over the test server.
+const I18N = require('./i18n');
+const { T } = I18N;
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { T, F_PP, F_INACTIVE, lineOf } = require('./lexer');
+const { T: TK, F_PP, F_INACTIVE, lineOf } = require('./lexer');
 const { UMACROS, BUILTIN } = require('./parser');
 const { Project } = require('./project');
 const A = require('./analyze');
@@ -16,11 +18,12 @@ const { buildPlan, previewPlan, applyPlan } = require('./rename');
 const { decode, encode, writeAtomic } = require('./textio');
 const Values = require('./values');
 const U = require('./unreal');
+const Files = require('./files');
 
 const KIND_LABEL = {
-  class: 'Klasse', struct: 'Struct', interface: 'Interface', enum: 'Enum', enumValue: 'Enum-Wert', function: 'Funktion',
-  variable: 'Variable', delegate: 'Delegate', typedef: 'Typ-Alias', macro: 'Makro', namespace: 'Namespace',
-  global: 'Globale Variable', freeFunction: 'Freie Funktion', param: 'Parameter', local: 'Lokale Variable', unknown: 'Unbekannt', value: 'Wert',
+  class: 'Class', struct: 'Struct', interface: 'Interface', enum: 'Enum', enumValue: 'Enum value', function: 'Function',
+  variable: 'Variable', delegate: 'Delegate', typedef: 'Typ-Alias', macro: 'Macro', namespace: 'Namespace',
+  global: 'Global variable', freeFunction: 'Free function', param: 'Parameter', local: 'Local variable', unknown: 'Unknown', value: 'Value', file: 'File',
 };
 const UE_TYPES = new Set(['FString', 'FName', 'FText', 'FVector', 'FRotator', 'FTransform', 'FQuat', 'FColor', 'FLinearColor',
   'TArray', 'TMap', 'TSet', 'TObjectPtr', 'TSubclassOf', 'TWeakObjectPtr', 'TSharedPtr', 'TSharedRef', 'TUniquePtr', 'TOptional',
@@ -31,18 +34,21 @@ function createApi(env) {
   const state = { project: null, assets: new AssetIndex(), backups: null, cache: new Map(), settings: null, tool: { child: null, log: [] } };
   const pendingFor = (P) => (P.projectRoot && !P.isPlugin ? new U.Pending(path.join(P.projectRoot, 'Saved', 'UERefactorStudio', 'pending.json')) : null);
   const settingsFile = path.join(env.userDataDir, 'settings.json');
-  const emit = (name, payload) => { try { if (env.emit) env.emit(name, payload); } catch (e) { /* Fenster zu */ } };
+  const emit = (name, payload) => { try { if (env.emit) env.emit(name, payload); } catch (e) { /* window closed */ } };
 
   function loadSettings() {
     if (state.settings) return state.settings;
     try { state.settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch (e) { state.settings = {}; }
     if (!Array.isArray(state.settings.recent)) state.settings.recent = [];
+    // UI language: stored choice, otherwise the system locale (German or English)
+    if (!I18N.languages.includes(state.settings.lang)) state.settings.lang = /^de/i.test(env.locale || '') ? 'de' : 'en';
+    I18N.setLang(state.settings.lang);
     return state.settings;
   }
   function saveSettings() {
-    try { fs.mkdirSync(env.userDataDir, { recursive: true }); fs.writeFileSync(settingsFile, JSON.stringify(state.settings, null, 2)); } catch (e) { /* nicht kritisch */ }
+    try { fs.mkdirSync(env.userDataDir, { recursive: true }); fs.writeFileSync(settingsFile, JSON.stringify(state.settings, null, 2)); } catch (e) { /* not critical */ }
   }
-  const need = () => { if (!state.project) throw new Error('Kein Ordner geöffnet.'); return state.project; };
+  const need = () => { if (!state.project) throw new Error(T('No folder is open.')); return state.project; };
 
   function backupDirFor(P) {
     if (P.projectRoot) return path.join(P.projectRoot, 'Saved', 'UERefactorStudio', 'Backups');
@@ -65,7 +71,7 @@ function createApi(env) {
       for (const fn of m.functions) {
         if (fn.isCtor || fn.isDtor || fn.isOperator) continue;
         nFn++;
-        if (fn.owner && !fn.inClass && P.classes.has(fn.owner) && P.declares(fn.owner, fn.name)) continue; // Definition zu bekannter Deklaration
+        if (fn.owner && !fn.inClass && P.classes.has(fn.owner) && P.declares(fn.owner, fn.name)) continue; // definition of a known declaration
         pushSym(f, fn, fn.owner ? 'function' : 'freeFunction', fn.owner);
       }
       for (const v of m.variables) { pushSym(f, v, v.owner ? 'variable' : 'global', v.owner); nVar++; }
@@ -91,11 +97,11 @@ function createApi(env) {
       const s = tok.starts[i], e = tok.ends[i];
       while (c < nc && tok.comments[c * 2] < s) { spans.push(tok.comments[c * 2], tok.comments[c * 2 + 1], HL.comment); c++; }
       const ty = tok.types[i]; let cls = -1;
-      if (ty === T.PP) cls = HL.pp;
-      else if (ty === T.STR) cls = (tok.flags[i] & 4) ? HL.inc : HL.str;
-      else if (ty === T.CHR) cls = HL.inc;
-      else if (ty === T.NUM) cls = file._pairTok.has(i) ? HL.val : HL.num;
-      else if (ty === T.ID) {
+      if (ty === TK.PP) cls = HL.pp;
+      else if (ty === TK.STR) cls = (tok.flags[i] & 4) ? HL.inc : HL.str;
+      else if (ty === TK.CHR) cls = HL.inc;
+      else if (ty === TK.NUM) cls = file._pairTok.has(i) ? HL.val : HL.num;
+      else if (ty === TK.ID) {
         const w = text.slice(s, e);
         if (A.KEYWORDS.has(w)) cls = HL.kw;
         else if (UMACROS.has(w) || /^GENERATED_[A-Z_]*BODY$/.test(w)) cls = HL.umacro;
@@ -132,7 +138,7 @@ function createApi(env) {
     }
     for (const v of m.variables) if (!v.owner) items.push(Object.assign({ name: v.name, kind: 'global', depth: 0, ue: false, pos: v.k }, at(v.k)));
     for (const d of file.tok.defines) items.push({ name: d.name, kind: 'macro', depth: 0, ue: false, pos: 1e9, offset: file.tok.starts[d.tok], line: lineOf(file.tok, file.tok.starts[d.tok]) + 1 });
-    // Klassen mit ihren Mitgliedern zusammenhalten, den Rest nach Position
+    // keep classes together with their members, everything else by position
     const top = []; let cur = null;
     for (const it of items) { if (it.depth === 0) { cur = { head: it, kids: [] }; top.push(cur); } else if (cur) cur.kids.push(it); }
     top.sort((a, b) => a.head.offset - b.head.offset);
@@ -158,7 +164,7 @@ function createApi(env) {
     const fileInfo = A.fileRenameInfo(P, sym);
     const block = renameBlock(P, sym);
     const exp = BP.exposure(P, sym);
-    // "Nicht betroffen" kann bei häufigen Namen zehntausende Stellen umfassen: Zählung bleibt exakt, angezeigt wird ein Ausschnitt
+    // "Not affected" can be tens of thousands of places for common names: the count stays exact, only a slice is sent
     let exShown = 0;
     const lean = occsRaw.filter((o) => o.level !== 'excluded' || exShown++ < 400);
     const all = fileInfo ? lean.concat(fileInfo.includes) : lean;
@@ -167,7 +173,7 @@ function createApi(env) {
     const counts = { certain: 0, likely: 0, possible: 0, excluded: 0, string: 0, comment: 0, files: 0 };
     const fileSet = new Set();
     for (const o of occsRaw) {
-      if (o.category === 'code') counts[o.level]++; else counts[o.category]++;
+      if (o.category === 'code') counts[o.level]++; else counts[o.category] = (counts[o.category] || 0) + 1;
       if (o.level !== 'excluded') fileSet.add(o.fileId);
     }
     counts.files = fileSet.size; counts.excludedShown = Math.min(counts.excluded, 400);
@@ -181,23 +187,24 @@ function createApi(env) {
     const q = BP.assetQuery(P, sym);
     const notes = [];
     if (sym.note) notes.push(sym.note);
-    if (sym.kind === 'function' && sym.overloads > 1) notes.push(sym.overloads + ' Überladungen tragen diesen Namen und werden gemeinsam umbenannt.');
-    if (sym.kind === 'function' && sym.family && sym.family.size > 1 && sym.isVirtual && !sym.engineOverride) notes.push('Virtuelle Funktion: Overrides in abgeleiteten Klassen werden mit umbenannt.');
-    if (sym.kind === 'interface') notes.push('Interface-Paar: ' + sym.variants[0].text + ' und ' + sym.variants[1].text + ' werden gemeinsam umbenannt.');
-    if (sym.kind === 'local') notes.push('Gilt nur innerhalb von ' + sym.owner + '.');
-    if (sym.kind === 'param') notes.push('Parameter von ' + sym.owner + '. Gleichnamige Parameter in Deklaration und Definition werden gemeinsam umbenannt.');
-    if (sym.fileLocal) notes.push('Statisch: nur in ' + sym.fileLocal.name + ' sichtbar.');
-    if (sym.duplicates) notes.push('Dieser Typname ist im Projekt mehrfach deklariert. Bitte die Fundstellen besonders genau prüfen.');
+    if (sym.kind === 'function' && sym.overloads > 1) notes.push(sym.overloads + (' ' + T('overloads share this name and are renamed together.')));
+    if (sym.kind === 'function' && sym.family && sym.family.size > 1 && sym.isVirtual && !sym.engineOverride) notes.push(T('Virtual function: overrides in derived classes are renamed as well.'));
+    if (sym.kind === 'interface') notes.push((T('Interface pair:') + ' ') + sym.variants[0].text + (' ' + T('and') + ' ') + sym.variants[1].text + (' ' + T('are renamed together.')));
+    if (sym.kind === 'local') notes.push((T('Only valid inside') + ' ') + sym.owner + '.');
+    if (sym.kind === 'param') notes.push((T('Parameter of') + ' ') + sym.owner + T('. Parameters with the same name in declaration and definition are renamed together.'));
+    if (sym.fileLocal) notes.push((T('Static: visible in') + ' ') + sym.fileLocal.name + (' ' + T('only.')));
+    if (sym.duplicates) notes.push(T('This type name is declared more than once in the project. Please check the occurrences carefully.'));
     if (sym.kind === 'value') {
-      if (sym.key) notes.push('Geändert wird nur der Wert. Der Schlüssel ' + sym.key + ' ist von Unreal vorgegeben und bleibt.');
-      else notes.push('Alle Stellen mit genau diesem Text' + (sym.ctx ? ' in ' + sym.ctx + '(…)' : '') + ' sind vorausgewählt. Derselbe Text in anderem Zusammenhang steht unter „Möglich“.');
-      if (occsRaw.some((o) => o.level === 'likely')) notes.push('Unterkategorien (' + sym.value + '|…) sind mit ausgewählt; ersetzt wird dort nur der vordere Teil.');
-      notes.push('Jede Zeile zeigt, zu welcher Eigenschaft oder Funktion sie gehört. Was nicht mit umziehen soll, einfach abwählen.');
+      if (sym.key) notes.push((T('Only the value changes. The key') + ' ') + sym.key + (' ' + T('is defined by Unreal and stays.')));
+      else notes.push(T('All places with exactly this text') + (sym.ctx ? ' in ' + sym.ctx + '(…)' : '') + (' ' + T('are preselected. The same text in a different context is listed under “Possible”.')));
+      if (occsRaw.some((o) => o.level === 'likely')) notes.push(T('Subcategories (') + sym.value + T('|…) are selected as well; only the leading part is replaced there.'));
+      notes.push(T('Each row shows which property or function it belongs to. Untick whatever should not move along.'));
     }
+    if (sym.kind === 'file') notes.push(T('Files with the same base name (for example .h and .cpp) are renamed together. Untick a file to leave it as it is.'));
     return {
       symbol: {
-        id: sym.id, name: sym.name, kind: sym.kind, kindLabel: sym.kind === 'value' ? (sym.key ? 'Wert in U-Makros' : 'Text im Code') : (KIND_LABEL[sym.kind] || sym.kind), owner: sym.owner || null,
-        isValue: sym.kind === 'value', valueKey: sym.key || null,
+        id: sym.id, name: sym.name, kind: sym.kind, kindLabel: sym.kind === 'value' ? (sym.key ? T('Value in U-macros') : T('Text in code')) : T(KIND_LABEL[sym.kind] || sym.kind), owner: sym.owner || null,
+        isValue: sym.kind === 'value', valueKey: sym.key || null, isFile: sym.kind === 'file',
         declFileId, declOffset, declLine, declRel: declFileId !== null ? P.fileById(declFileId).rel : null, declText: declText(sym),
         family: sym.family ? Array.from(sym.family) : null,
         ue: m ? { macro: m.name, specs: m.order || [], meta: Array.from(m.meta.values()).map((x) => x.key) } : null,
@@ -221,7 +228,7 @@ function createApi(env) {
     let c = state.cache.get(symbolId);
     if (!c) {
       const sym = A.symbolById(P, symbolId);
-      if (!sym) throw new Error('Das Symbol wurde nicht mehr gefunden. Bitte erneut auswählen.');
+      if (!sym) throw new Error(T('The symbol could not be found any more. Please select it again.'));
       analysisPayload(P, sym);
       c = state.cache.get(symbolId);
     }
@@ -239,12 +246,20 @@ function createApi(env) {
     return { c, plan: buildPlan(P, c.sym, newName, c.occs, c.fileInfo, redirect, { selected: args.selected, renameFiles: args.renameFiles, addRedirect: args.addRedirect }) };
   }
 
+  loadSettings();
+
   const api = {
     async getSettings() { return loadSettings(); },
-    async setSettings(patch) { Object.assign(loadSettings(), patch || {}); saveSettings(); return state.settings; },
+    async setSettings(patch) {
+      Object.assign(loadSettings(), patch || {});
+      if (patch && patch.lang) { state.settings.lang = I18N.setLang(patch.lang); state.cache.clear(); }
+      saveSettings();
+      return state.settings;
+    },
+    async strings() { const s = loadSettings(); return { lang: s.lang, languages: I18N.languages, dict: I18N.strings(s.lang) }; },
 
     async openProject({ root }) {
-      if (!root || !fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new Error('Der Ordner wurde nicht gefunden: ' + root);
+      if (!root || !fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new Error((T('Folder not found:') + ' ') + root);
       const P = new Project(root);
       await P.scan((p) => emit('progress', p));
       state.project = P; state.cache.clear(); state.assets = new AssetIndex();
@@ -265,7 +280,7 @@ function createApi(env) {
 
     async getFile({ fileId }) {
       const P = need(); const file = P.fileById(fileId);
-      if (!file) throw new Error('Datei nicht gefunden.');
+      if (!file) throw new Error(T('File not found.'));
       return { id: file.id, rel: file.rel, text: file.text, spans: highlight(P, file), outline: outline(P, file), enc: file.enc };
     },
 
@@ -273,6 +288,14 @@ function createApi(env) {
       const P = need(); const file = P.fileById(fileId);
       if (!file) return null;
       const sym = A.resolveAt(P, file, offset);
+      return sym ? analysisPayload(P, sym) : null;
+    },
+
+    // Rename a file: the symbol is the file's base name (MyActor for MyActor.h / MyActor.cpp)
+    async symbolForFile({ fileId }) {
+      const P = need(); const file = P.fileById(fileId);
+      if (!file) return null;
+      const sym = Files.fileSymbol(P, Files.stem(file.name));
       return sym ? analysisPayload(P, sym) : null;
     },
 
@@ -298,20 +321,22 @@ function createApi(env) {
 
     async preview(args) {
       const P = need();
-      if (P.refresh()) { state.cache.clear(); throw Object.assign(new Error('Dateien wurden außerhalb geändert. Die Analyse wurde aktualisiert – bitte die Fundstellen erneut prüfen.'), { code: 'STALE' }); }
+      if (P.refresh()) { state.cache.clear(); throw Object.assign(new Error(T('Files were changed outside the app. The analysis has been updated – please review the occurrences again.')), { code: 'STALE' }); }
       const { plan } = planFor(P, args);
       return previewPlan(P, plan);
     },
 
     async apply(args) {
       const P = need();
-      if (P.refresh()) { state.cache.clear(); throw Object.assign(new Error('Dateien wurden außerhalb geändert. Die Analyse wurde aktualisiert – bitte die Fundstellen erneut prüfen.'), { code: 'STALE' }); }
+      if (P.refresh()) { state.cache.clear(); throw Object.assign(new Error(T('Files were changed outside the app. The analysis has been updated – please review the occurrences again.')), { code: 'STALE' }); }
       const { c, plan } = planFor(P, args);
-      if (!plan.count && !plan.fileRenames.length) throw new Error('Es ist keine Fundstelle ausgewählt.');
+      if (!plan.count && !plan.fileRenames.length) throw new Error(T('No occurrence is selected.'));
       const isValue = c.sym.kind === 'value';
-      const label = isValue ? (c.sym.key || 'Text') + ' „' + plan.oldName + '“ → „' + plan.newName + '“'
+      const isFile = c.sym.kind === 'file';
+      const label = isValue ? (c.sym.key || T('Text')) + (' ' + T('“')) + plan.oldName + T('” → “') + plan.newName + T('”')
+        : isFile ? T('File') + ' ' + plan.oldName + ' → ' + plan.newName
         : (c.sym.owner && ['function', 'variable', 'enumValue'].includes(c.sym.kind) ? c.sym.owner + '::' : '') + plan.oldName + ' → ' + plan.newName;
-      // Vor dem Umbenennen festhalten, welche Assets den alten Namen verwenden (für „Blueprints aktualisieren“)
+      // Before renaming, remember which assets use the old name (for "Update Blueprints")
       const pend = pendingFor(P); let assetHits = [], query = null;
       if (pend && !isValue) {
         query = BP.assetQuery(P, c.sym);
@@ -332,14 +357,14 @@ function createApi(env) {
       }
       P.refresh(touched); state.cache.clear();
       const hints = [];
-      if (plan.fileRenames.length) hints.push('Dateien wurden umbenannt: Projektdateien neu erzeugen (Rechtsklick auf die .uproject → „Generate project files“).');
-      hints.push(isValue ? 'Projekt neu kompilieren, damit der Editor die neuen Werte anzeigt.' : 'Projekt neu kompilieren. Der Editor sollte dabei geschlossen sein, sonst greift bei Header-Änderungen nur ein Teil.');
-      if (plan.redirect && assetHits.length) hints.push('Der Core Redirect steht in ' + path.basename(plan.redirect.iniPath) + ' – damit funktionieren die ' + assetHits.length + ' betroffenen Assets sofort weiter. Über „Blueprints“ in der Kopfleiste kann Unreal den neuen Namen nach dem Kompilieren fest in diese Assets schreiben.');
-      else if (plan.redirect) hints.push('Der Core Redirect steht in ' + path.basename(plan.redirect.iniPath) + '.');
-      else if (c.exp.reflected && assetHits.length) hints.push('Ohne Core Redirect finden ' + assetHits.length + ' Assets das Symbol nicht mehr. Sie müssen im Editor von Hand angepasst werden.');
+      if (plan.fileRenames.length) hints.push(T('Files were renamed: regenerate the project files (right-click the .uproject → “Generate project files”).'));
+      hints.push(isValue ? T('Recompile the project so the editor shows the new values.') : T('Recompile the project. Close the editor first, otherwise header changes are only partly picked up.'));
+      if (plan.redirect && assetHits.length) hints.push((T('The core redirect is in') + ' ') + path.basename(plan.redirect.iniPath) + (' ' + T('– so the') + ' ') + assetHits.length + (' ' + T('affected assets keep working right away. Via “Blueprints” in the header, Unreal can write the new name permanently into these assets after compiling.')));
+      else if (plan.redirect) hints.push((T('The core redirect is in') + ' ') + path.basename(plan.redirect.iniPath) + '.');
+      else if (c.exp.reflected && assetHits.length) hints.push((T('Without a core redirect,') + ' ') + assetHits.length + (' ' + T('assets can no longer find the symbol. They have to be adjusted by hand in the editor.')));
       return Object.assign(result, {
         label, hints, summary: summary(P), newName: plan.newName, renamedTo: plan.fileRenames.map((r) => r.toRel),
-        newSymbolId: isValue ? Values.makeSymbol(c.sym.key, plan.newName, c.sym.ctx).id : null, assetHits: assetHits.length,
+        newSymbolId: isValue ? Values.makeSymbol(c.sym.key, plan.newName, c.sym.ctx).id : isFile ? 'f:' + plan.newName : null, assetHits: assetHits.length,
       });
     },
 
@@ -352,15 +377,15 @@ function createApi(env) {
       await state.assets.build(dirs, P.projectRoot, (p) => emit('progress', p));
       emit('progress', { phase: 'done' });
       const scan = state.assets.query(q);
-      return { scan: { available: true, total: scan.total, hits: scan.hits.slice(0, 300).map((h) => ({ rel: h.rel, name: h.name, kind: h.kind, level: h.level, evidence: h.evidence })) }, verdict: BP.verdict(c.exp, scan) };
+      return { scan: { available: true, total: scan.total, hits: scan.hits.slice(0, 300).map((h) => ({ rel: h.rel, name: h.name, kind: T(h.kind), level: h.level, evidence: h.evidence })) }, verdict: BP.verdict(c.exp, scan) };
     },
 
     async listBackups() { need(); return { dir: state.backups.dir, items: state.backups.list() .map((m) => ({ id: m.id, createdAt: m.createdAt, label: m.label, detail: m.detail, kind: m.kind, files: m.files.length, bytes: m.bytes })) }; },
 
-    // ---- Blueprints über die Engine aktualisieren ----
+    // ---- update Blueprints through the engine ----
     async bpStatus() {
       const P = need(); const pend = pendingFor(P);
-      if (!pend) return { available: false, reason: P.isPlugin ? 'Der Ordner gehört zu einem Plugin ohne eigene .uproject. Zum Neu-Speichern der Assets bitte den Source-Ordner des Projekts öffnen, das das Plugin verwendet.' : 'Zu diesem Ordner wurde keine .uproject gefunden.', items: [], engine: null };
+      if (!pend) return { available: false, reason: P.isPlugin ? T('The folder belongs to a plugin without its own .uproject. To resave the assets, open the Source folder of the project that uses the plugin.') : T('No .uproject was found for this folder.'), items: [], engine: null };
       const s = loadSettings();
       const eng = U.findEngine(P, (s.engines || {})[P.projectRoot] || null);
       const tools = eng && eng.root && !eng.invalid ? U.engineTools(eng.root) : null;
@@ -374,7 +399,7 @@ function createApi(env) {
         const assets = it.assets.map((a) => {
           const abs = path.join(P.projectRoot, a.rel), exists = fs.existsSync(abs), open = exists && still.has(a.rel);
           if (open) openAbs.add(abs);
-          return { rel: a.rel, name: a.name, kind: a.kind, level: a.level, exists, open, resaved: !!a.resaved };
+          return { rel: a.rel, name: a.name, kind: T(a.kind), level: a.level, exists, open, resaved: !!a.resaved };
         });
         return { id: it.id, at: it.at, label: it.label, redirectLine: it.redirectLine, redirectPresent: iniHas(it.iniPath, it.redirectLine), assets, open: assets.filter((a) => a.open).length, openSure: assets.filter((a) => a.open && !a.resaved).length };
       });
@@ -392,7 +417,7 @@ function createApi(env) {
       if (!s.engines) s.engines = {};
       if (!root) delete s.engines[P.projectRoot];
       else {
-        if (!U.isEngineRoot(root)) throw new Error('In diesem Ordner liegt keine Unreal Engine. Erwartet wird der Ordner, der „Engine/Binaries“ enthält – zum Beispiel …/Epic Games/UE_5.4.');
+        if (!U.isEngineRoot(root)) throw new Error(T('This folder does not contain an Unreal Engine. Expected is the folder that contains “Engine/Binaries” – for example …/Epic Games/UE_5.4.'));
         s.engines[P.projectRoot] = root;
       }
       saveSettings();
@@ -401,27 +426,27 @@ function createApi(env) {
 
     async bpRun({ step, assets, autoCheckout }) {
       const P = need(); const pend = pendingFor(P);
-      if (!pend) throw new Error('Zu diesem Ordner wurde keine .uproject gefunden.');
-      if (state.tool.child) throw new Error('Es läuft bereits ein Vorgang.');
+      if (!pend) throw new Error(T('No .uproject was found for this folder.'));
+      if (state.tool.child) throw new Error(T('Another task is already running.'));
       const s = loadSettings();
       const eng = U.findEngine(P, (s.engines || {})[P.projectRoot] || null);
       const over = env.toolOverride && env.toolOverride[step];
-      if ((!eng || !eng.root || eng.invalid) && !over) throw new Error('Die Unreal Engine zu diesem Projekt wurde nicht gefunden. Bitte den Engine-Ordner wählen.');
+      if ((!eng || !eng.root || eng.invalid) && !over) throw new Error(T('The Unreal Engine for this project was not found. Please choose the engine folder.'));
       const tools = eng && eng.root && !eng.invalid ? U.engineTools(eng.root) : { plat: 'Win64', editorCmd: null, buildScript: null };
       let spec, backupId = null, rels = [];
       if (step === 'build') {
-        if (!tools.buildScript && !over) throw new Error('Das Build-Skript der Engine wurde nicht gefunden (Engine/Build/BatchFiles).');
+        if (!tools.buildScript && !over) throw new Error(T('The engine\'s build script was not found (Engine/Build/BatchFiles).'));
         spec = U.buildCommand(P, eng, tools);
       } else if (step === 'resave') {
         const base = P.projectRoot + path.sep;
         const abs = [];
         for (const rel of assets || []) { const a = path.resolve(P.projectRoot, rel); if (a.startsWith(base) && /\.(uasset|umap)$/i.test(a) && fs.existsSync(a)) { abs.push(a); rels.push(rel); } }
-        if (!abs.length) throw new Error('Es ist kein Asset ausgewählt.');
-        if (!tools.editorCmd && !over) throw new Error('UnrealEditor-Cmd wurde in der Engine nicht gefunden (Engine/Binaries).');
+        if (!abs.length) throw new Error(T('No asset is selected.'));
+        if (!tools.editorCmd && !over) throw new Error(T('UnrealEditor-Cmd was not found in the engine (Engine/Binaries).'));
         spec = U.resaveCommand(P, eng, tools, abs, { autoCheckout });
-        const b = state.backups.create({ root: P.root, files: [], extra: abs.concat([pend.file]), kind: 'assets', label: 'Assets vor dem Neu-Speichern', detail: abs.length + (abs.length === 1 ? ' Asset' : ' Assets') });
+        const b = state.backups.create({ root: P.root, files: [], extra: abs.concat([pend.file]), kind: 'assets', label: T('Assets before resaving'), detail: abs.length + (abs.length === 1 ? (' ' + T('asset')) : (' ' + T('assets'))) });
         backupId = b.id;
-      } else throw new Error('Unbekannter Schritt.');
+      } else throw new Error(T('Unknown step.'));
       if (over) spec = Object.assign({}, spec, { cmd: over[0], args: over.slice(1).concat(spec.args), script: false });
       spec.cwd = P.projectRoot;
       state.tool.log = [];
@@ -430,7 +455,7 @@ function createApi(env) {
       state.tool.child = true;
       const r = await U.run(spec, line, state.tool);
       state.tool.child = null;
-      line(r.code === 0 ? 'Fertig.' : 'Beendet mit Rückgabewert ' + r.code + (r.signal ? ' (abgebrochen)' : '') + '.');
+      line(r.code === 0 ? T('Done.') : (T('Exited with code') + ' ') + r.code + (r.signal ? (' ' + T('(cancelled)')) : '') + '.');
       if (step === 'resave' && r.code === 0) {
         const set = new Set(rels), items = pend.load();
         for (const it of items) for (const a of it.assets) if (set.has(a.rel)) a.resaved = true;
@@ -443,25 +468,25 @@ function createApi(env) {
       const c = state.tool.child;
       if (c && c.pid) {
         try {
-          // unter Windows den ganzen Prozessbaum beenden (cmd.exe -> Build-Werkzeuge)
+          // on Windows, end the whole process tree (cmd.exe -> build tools)
           if (process.platform === 'win32') require('child_process').spawn('taskkill', ['/pid', String(c.pid), '/T', '/F'], { windowsHide: true });
           else c.kill();
-        } catch (e) { /* schon beendet */ }
+        } catch (e) { /* already finished */ }
       }
       return { ok: true };
     },
 
     async bpFinish({ id, removeRedirect }) {
       const P = need(); const pend = pendingFor(P);
-      if (!pend) throw new Error('Zu diesem Ordner wurde keine .uproject gefunden.');
+      if (!pend) throw new Error(T('No .uproject was found for this folder.'));
       const items = pend.load(); const it = items.find((x) => x.id === id);
       if (!it) return api.bpStatus();
       if (removeRedirect && it.redirectLine && it.iniPath && fs.existsSync(it.iniPath)) {
-        state.backups.create({ root: P.root, files: [], extra: [it.iniPath, pend.file], kind: 'manual', label: 'Vor dem Entfernen des Core Redirects', detail: it.label });
+        state.backups.create({ root: P.root, files: [], extra: [it.iniPath, pend.file], kind: 'manual', label: T('Before removing the core redirect'), detail: it.label });
         const d = decode(fs.readFileSync(it.iniPath));
         const eol = /\r\n/.test(d.text) ? '\r\n' : '\n';
         let lines = d.text.split(/\r?\n/).filter((l) => l.trim() !== it.redirectLine);
-        // leeren Abschnitt [CoreRedirects] mit entfernen
+        // also remove an empty [CoreRedirects] section
         const head = lines.findIndex((l) => /^\s*\[CoreRedirects\]\s*$/i.test(l));
         if (head >= 0) {
           let end = head + 1; while (end < lines.length && !/^\s*\[/.test(lines[end])) end++;
@@ -474,7 +499,7 @@ function createApi(env) {
     },
     async createBackup({ label }) {
       const P = need(); P.refresh();
-      const m = state.backups.create({ root: P.root, files: P.files.map((f) => f.abs), label: label || 'Manuelles Backup', detail: P.files.length + ' Dateien', kind: 'manual' });
+      const m = state.backups.create({ root: P.root, files: P.files.map((f) => f.abs), label: label || T('Manual backup'), detail: P.files.length + (' ' + T('files')), kind: 'manual' });
       return { id: m.id };
     },
     async restoreBackup({ id }) {

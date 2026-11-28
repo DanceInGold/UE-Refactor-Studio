@@ -1,7 +1,7 @@
 'use strict';
-// Erzeugt die Platzhalter-Assets des Beispielprojekts. Es sind KEINE echten Unreal-Assets:
-// Sie enthalten nur einen Datei-Kopf und eine Namenstabelle im Unreal-Format, damit sich die
-// Blueprint-Erkennung ohne Engine ausprobieren und testen lässt.
+// Creates the placeholder assets of the sample project. They are NOT real Unreal assets:
+// they only contain a file header and a name table in the Unreal format, so the
+// Blueprint detection can be tried and tested without an engine.
 const fs = require('fs');
 const path = require('path');
 
@@ -42,5 +42,5 @@ if (require.main === module) {
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, asset(names));
   }
-  console.log('Beispiel-Assets erzeugt in', root);
+  console.log('Sample assets created in', root);
 }

@@ -1,7 +1,8 @@
 'use strict';
-// Anbindung an die installierte Unreal Engine: Engine zum Projekt finden, Projekt kompilieren
-// und betroffene Assets vom Editor selbst laden und neu speichern lassen (ResavePackages).
-// So schreibt Unreal die neuen Namen in die Blueprints – die Assets werden nie von Hand gepatcht.
+// Connection to the installed Unreal Engine: find the engine for a project, compile the project
+// and let the editor itself load and resave the affected assets (ResavePackages).
+// This way Unreal writes the new names into the Blueprints – assets are never patched by hand.
+const { T } = require('./i18n');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -28,20 +29,20 @@ function launcherInstalls() {
   return out;
 }
 
-function sourceBuilds() { // Engine-Builds aus dem Quelltext sind über eine GUID registriert
+function sourceBuilds() { // source builds of the engine are registered under a GUID
   const out = {};
   if (process.platform === 'win32') {
     try {
       const txt = execFileSync('reg', ['query', 'HKCU\\Software\\Epic Games\\Unreal Engine\\Builds'], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
       for (const line of txt.split(/\r?\n/)) { const m = /^\s*(\{[0-9A-Fa-f-]+\})\s+REG_SZ\s+(.+?)\s*$/.exec(line); if (m) out[m[1].toUpperCase()] = m[2]; }
-    } catch (e) { /* kein Eintrag */ }
+    } catch (e) { /* no entry */ }
   } else {
     const ini = process.platform === 'darwin'
       ? path.join(os.homedir(), 'Library', 'Application Support', 'Epic', 'UnrealEngine', 'Install.ini')
       : path.join(os.homedir(), '.config', 'Epic', 'UnrealEngine', 'Install.ini');
     try {
       for (const line of fs.readFileSync(ini, 'utf8').split(/\r?\n/)) { const m = /^\s*(\{?[0-9A-Fa-f-]{32,}\}?)\s*=\s*(.+?)\s*$/.exec(line); if (m) out[m[1].toUpperCase().replace(/^([^{])/, '{$1').replace(/([^}])$/, '$1}')] = m[2]; }
-    } catch (e) { /* keine Datei */ }
+    } catch (e) { /* no such file */ }
   }
   return out;
 }
@@ -87,11 +88,11 @@ function editorTarget(P) {
   try {
     const hit = fs.readdirSync(src).find((n) => /Editor\.Target\.cs$/i.test(n));
     if (hit) return hit.replace(/\.Target\.cs$/i, '');
-  } catch (e) { /* kein Source-Ordner */ }
+  } catch (e) { /* no Source folder */ }
   return P.projectName + 'Editor';
 }
 
-// Asset-Datei -> Paketname (/Game/Ordner/Asset bzw. /PluginName/Ordner/Asset)
+// Asset file -> package name (/Game/Folder/Asset or /PluginName/Folder/Asset)
 function packageName(P, abs) {
   const noExt = abs.replace(/\.(uasset|umap)$/i, '');
   const content = path.join(P.projectRoot, 'Content') + path.sep;
@@ -119,7 +120,7 @@ function resaveCommand(P, eng, tools, assetsAbs, opts) {
   return { cmd: tools.editorCmd, args, script: false, packages: pkgs, display: [tools.editorCmd || 'UnrealEditor-Cmd'].concat(args).map(quote).join(' ') };
 }
 
-// Startet einen Prozess und liefert die Ausgabe zeilenweise. Batch-Dateien laufen über cmd.exe bzw. bash.
+// Starts a process and delivers its output line by line. Batch files run through cmd.exe or bash.
 function run(spec, onLine, holder) {
   return new Promise((resolve) => {
     let child;
@@ -129,7 +130,7 @@ function run(spec, onLine, holder) {
         child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', line], { windowsVerbatimArguments: true, windowsHide: true, cwd: spec.cwd });
       } else if (spec.script) child = spawn('/bin/bash', [spec.cmd].concat(spec.args), { cwd: spec.cwd });
       else child = spawn(spec.cmd, spec.args, { windowsHide: true, cwd: spec.cwd });
-    } catch (e) { onLine('Start fehlgeschlagen: ' + e.message); resolve({ code: -1, error: e.message }); return; }
+    } catch (e) { onLine((T('Failed to start:') + ' ') + e.message); resolve({ code: -1, error: e.message }); return; }
     if (holder) holder.child = child;
     let buf = '';
     const feed = (chunk) => {
@@ -138,17 +139,17 @@ function run(spec, onLine, holder) {
       for (const l of parts) onLine(l);
     };
     child.stdout.on('data', feed); child.stderr.on('data', feed);
-    child.on('error', (e) => { onLine('Start fehlgeschlagen: ' + e.message); if (holder) holder.child = null; resolve({ code: -1, error: e.message }); });
+    child.on('error', (e) => { onLine((T('Failed to start:') + ' ') + e.message); if (holder) holder.child = null; resolve({ code: -1, error: e.message }); });
     child.on('close', (code, signal) => { if (buf) onLine(buf); if (holder) holder.child = null; resolve({ code: code === null ? -1 : code, signal: signal || null }); });
   });
 }
 
-// Merkliste: welche Umbenennungen sind in welchen Assets noch nicht fest eingetragen?
+// Pending list: which renames have not been written permanently into which assets yet?
 class Pending {
   constructor(file) { this.file = file; }
   load() { const j = readJson(this.file); return j && Array.isArray(j.items) ? j.items : []; }
   save(items) {
-    if (!items.length) { try { fs.unlinkSync(this.file); } catch (e) { /* gab keine */ } return; }
+    if (!items.length) { try { fs.unlinkSync(this.file); } catch (e) { /* did not exist */ } return; }
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     fs.writeFileSync(this.file, JSON.stringify({ items }, null, 2));
   }

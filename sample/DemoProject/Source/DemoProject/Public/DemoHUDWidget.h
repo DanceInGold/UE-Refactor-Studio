@@ -14,7 +14,7 @@ class DEMOPROJECT_API UDemoHUDWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
-	/** Muss im Widget-Blueprint genauso heißen. */
+	/** Must have the same name in the Widget Blueprint. */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UProgressBar> HealthBar;
 

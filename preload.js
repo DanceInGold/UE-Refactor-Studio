@@ -1,11 +1,11 @@
 'use strict';
-// Brücke zwischen Oberfläche und Hauptprozess. Die Oberfläche bekommt nur diese wenigen Funktionen,
-// keinen direkten Zugriff auf Node.js oder das Dateisystem.
+// Bridge between the UI and the main process. The UI only gets these few functions,
+// no direct access to Node.js or the file system.
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const listeners = new Map();
 ipcRenderer.on('uers:event', (_e, name, payload) => {
-  for (const cb of listeners.get(name) || []) { try { cb(payload); } catch (err) { /* Fehler im Empfänger ignorieren */ } }
+  for (const cb of listeners.get(name) || []) { try { cb(payload); } catch (err) { /* ignore errors in a listener */ } }
 });
 
 contextBridge.exposeInMainWorld('api', {
@@ -20,5 +20,6 @@ contextBridge.exposeInMainWorld('api', {
   reveal: (p) => ipcRenderer.invoke('uers:reveal', p),
   openSample: () => ipcRenderer.invoke('uers:openSample'),
   setTheme: (theme) => ipcRenderer.send('uers:setTheme', theme),
+  setLang: (lang) => ipcRenderer.send('uers:setLang', lang),
   pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch (e) { return null; } },
 });

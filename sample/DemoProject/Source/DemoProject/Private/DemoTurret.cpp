@@ -38,6 +38,6 @@ void ADemoTurret::FireAtTargets()
 		auto* First = Targets[0].Get();
 		First->AttackRange = 0.f;
 		const float Remaining = Targets.Last()->HealthComp->GetHealthPercent();
-		UE_LOG(LogDemo, Verbose, TEXT("Rest: %f"), Remaining);
+		UE_LOG(LogDemo, Verbose, TEXT("Remaining: %f"), Remaining);
 	}
 }

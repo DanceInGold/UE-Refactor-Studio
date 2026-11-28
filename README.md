@@ -1,128 +1,163 @@
 # UE Refactor Studio
 
-Desktop-Werkzeug zum sicheren Umbenennen in Unreal-Engine-C++-Projekten. Du wählst den Ordner mit deinen `.h`- und `.cpp`-Dateien, klickst im Code auf einen Namen und siehst jede Stelle, an der er verwendet wird – mit einer Einschätzung, wie sicher die Zuordnung ist und ob Blueprints betroffen sind. Der neue Name wird danach in allen Dateien eingesetzt. Vor jeder Änderung entsteht ein Backup, das sich per Knopfdruck zurückspielen lässt.
+**English** | [Deutsch](README.de.md)
 
-Die App läuft komplett lokal in einem eigenen Fenster. Es wird nichts hochgeladen.
+Desktop tool for safe renaming in Unreal Engine C++ projects. Choose the folder with your `.h` and `.cpp` files, click a name in the code and see every place it is used – with an estimate of how certain the match is and whether Blueprints are affected. The new name is then applied across all files. Every change is preceded by a backup that can be restored with one click.
 
-## Starten
+The app runs entirely on your machine in its own window. Nothing is uploaded.
 
-Voraussetzung ist [Node.js](https://nodejs.org) (LTS-Version, 20 oder neuer).
+## Download
 
-| System | Starten | Als eigenständige App bauen |
+Installers for every version are on the [Releases page](https://github.com/DanceInGold/UE-Refactor-Studio/releases):
+
+| System | File |
+| --- | --- |
+| Windows | `UE-Refactor-Studio-<version>-win-x64.exe` (installer) or `…-portable.exe` (no installation) |
+| macOS, Apple Silicon | `UE-Refactor-Studio-<version>-mac-arm64.dmg` |
+| macOS, Intel | `UE-Refactor-Studio-<version>-mac-x64.dmg` |
+
+The apps are not signed with a paid developer certificate:
+
+- **Windows:** SmartScreen warns about an unknown app on first start. Choose "More info", then "Run anyway".
+- **macOS:** On first start, right-click the app and choose "Open". If macOS still refuses, allow it under System Settings → Privacy & Security.
+
+## Run from source
+
+Requires [Node.js](https://nodejs.org) (LTS, version 20 or newer).
+
+| System | Start | Build the app yourself |
 | --- | --- | --- |
-| Windows | Doppelklick auf `Start-Windows.bat` | Doppelklick auf `Build-Windows.bat`, Ergebnis: Installer und portable `.exe` in `dist` |
-| macOS | Doppelklick auf `Start-Mac.command` | Doppelklick auf `Build-Mac.command`, Ergebnis: `.dmg` für Apple Silicon und Intel in `dist` |
+| Windows | double-click `Start-Windows.bat` | double-click `Build-Windows.bat` |
+| macOS | double-click `Start-Mac.command` | double-click `Build-Mac.command` |
 
-Beim ersten Start lädt `npm install` einmalig Electron herunter (rund 100 MB, Internet nötig). Danach startet die App ohne Netz.
+Or in a terminal: `npm install`, then `npm start`. The first start downloads Electron once (about 100 MB).
 
-Hinweise zu den selbst gebauten Apps: Sie sind nicht mit einem Entwicklerzertifikat signiert.
+## How to use it
 
-- **Windows:** SmartScreen meldet beim ersten Start eine unbekannte App. „Weitere Informationen“ und dann „Trotzdem ausführen“ wählen.
-- **macOS:** Beim ersten Start Rechtsklick auf die App und „Öffnen“ wählen. Dasselbe gilt für die `.command`-Dateien, wenn macOS sie nach dem Entpacken blockiert. Alternativ im Terminal: `cd` in diesen Ordner, dann `npm install && npm start`.
-- Die Mac-Version lässt sich nur auf einem Mac bauen, die Windows-Version auf Windows. Liegt das Projekt auf GitHub, baut der Workflow unter `.github/workflows/build.yml` beide automatisch.
+1. **Choose a folder** – ideally the `Source` folder of your project. If it sits inside an Unreal project (`.uproject`), the app finds module names, `Config` and `Content` by itself. The welcome page offers a sample project for trying things out.
+2. **Click a name** – in the code, in the outline on the left or through the symbol search (Ctrl/⌘+P). This works for classes, structs, interfaces, enums and their values, functions, variables, delegates, macros, namespaces, parameters and local variables – and also for values, texts and files (see below).
+3. **Review the occurrences** – all usages are listed on the right, grouped by file. A click jumps to the place. The checkboxes decide what gets renamed.
+4. **Enter the new name** – the rules are checked while you type. "Review changes" shows every affected line as before/after. Nothing has been changed up to this point.
+5. **Rename** – first the backup, then the change. Afterwards recompile the project; if files were renamed, regenerate the project files first.
 
-## So arbeitest du damit
+The interface is available in English and German. It follows the system language and can be switched with the `EN`/`DE` button in the header bar.
 
-1. **Ordner wählen** – am besten den `Source`-Ordner deines Projekts. Liegt er in einem Unreal-Projekt (`.uproject`), findet die App Modulnamen, `Config` und `Content` von selbst. Zum Ausprobieren gibt es auf der Startseite ein Beispielprojekt.
-2. **Namen anklicken** – im Code, in der Gliederung links oder über die Symbolsuche (Strg/⌘+P). Das geht für Klassen, Structs, Interfaces, Enums und ihre Werte, Funktionen, Variablen, Delegates, Makros, Namespaces, Parameter und lokale Variablen – und ebenso für Werte und Texte (siehe unten).
-3. **Fundstellen prüfen** – rechts stehen alle Verwendungen, nach Datei gruppiert. Ein Klick springt zur Stelle. Mit den Häkchen legst du fest, was umbenannt wird.
-4. **Neuen Namen eingeben** – die Regeln werden beim Tippen geprüft. „Änderungen prüfen“ zeigt jede betroffene Zeile im Vorher-Nachher-Vergleich. Bis hierhin ist nichts verändert.
-5. **Umbenennen** – erst das Backup, dann die Änderung. Danach Projekt neu kompilieren, bei umbenannten Dateien vorher die Projektdateien neu erzeugen.
+## What the levels mean
 
-## Was die Stufen bedeuten
-
-| Stufe | Bedeutung | Vorauswahl |
+| Level | Meaning | Preselected |
 | --- | --- | --- |
-| Sicher | Eindeutig dieses Symbol: Deklaration, Definition, `Klasse::Name`, Zugriff innerhalb der Klasse oder über ein Objekt, dessen Typ sich herleiten lässt, Overrides, `Super::`, `_Implementation`, `_Validate`, `Execute_`, `DOREPLIFETIME`, `GET_MEMBER_NAME_CHECKED`, `ReplicatedUsing=` | ausgewählt |
-| Vermutlich | Der Typ des Objekts ist nicht herleitbar, der Name im Projekt aber eindeutig. Auch: Namen als Text in Reflection-Aufrufen wie `BindUFunction` oder `FindFunctionByName` und in `EditCondition` | ausgewählt |
-| Möglich | Nicht auflösbar und der Name kommt mehrfach vor, oder er steht in einem `#else`-Zweig, einem Makro-Argument oder einem Kommentar | nicht ausgewählt |
-| Nicht betroffen | Gleicher Name, aber nachweislich etwas anderes: Mitglied einer anderen Klasse, Parameter, lokale Variable | wird nie geändert |
+| Certain | Clearly this symbol: declaration, definition, `Class::Name`, access inside the class or through an object whose type can be derived, overrides, `Super::`, `_Implementation`, `_Validate`, `Execute_`, `DOREPLIFETIME`, `GET_MEMBER_NAME_CHECKED`, `ReplicatedUsing=` | yes |
+| Likely | The object's type cannot be derived, but the name is unique in the project. Also: names as text in reflection calls such as `BindUFunction` or `FindFunctionByName`, and in `EditCondition` | yes |
+| Possible | Cannot be resolved and the name occurs more than once, or it sits in an `#else` branch, a macro argument or a comment | no |
+| Not affected | Same name, but provably something else: member of another class, parameter, local variable | never changed |
 
-## Werte und Texte in Masse ändern
+## Renaming files
 
-Auch alles, was ein Wert ist, lässt sich anklicken: der Text hinter `Category =`, `DisplayName =`, `ToolTip =`, Zahlen wie `ClampMin = 0`, Werte ohne Anführungszeichen (`Category=Item`) und gewöhnliche Texte im Code (`TEXT("…")`). Die Schlüssel selbst – `Category`, `meta`, `EditAnywhere` – gibt Unreal vor; sie bleiben, wie sie sind.
+Files are symbols too. Start a file rename with the pencil button next to a file in the tree, the pencil next to the file name above the code, or by clicking an `#include "MyActor.h"` line.
 
-Beispiel: Eigenschaften in eine andere Kategorie verschieben. Ein Klick auf `"Health"` in irgendeinem `Category = "Health"` listet jede Eigenschaft und Funktion mit dieser Kategorie, in allen Dateien. Jede Zeile nennt, wozu sie gehört (`UHealthComponent::MaxHealth`). Was nicht mit umziehen soll, abwählen, neuen Wert eingeben, fertig.
+- Files with the same base name (`MyActor.h` and `MyActor.cpp`) are renamed together. Untick a file to leave it as it is.
+- Every `#include` of the file is adjusted, including the `MyActor.generated.h` include that UnrealHeaderTool names after the header.
+- The app checks for invalid characters, names reserved by Windows and existing files with the same name (Unreal requires unique header names).
+- Classes keep their names. To rename a class together with its files, rename the class and leave "Rename the files too" ticked.
 
-| Stufe | Bei Werten in U-Makros | Bei Texten im Code |
+File names are not stored in assets, so Blueprints are unaffected. Regenerate the project files afterwards.
+
+## Changing values and texts in bulk
+
+Anything that is a value can be clicked as well: the text after `Category =`, `DisplayName =`, `ToolTip =`, numbers such as `ClampMin = 0`, unquoted values (`Category=Item`) and ordinary texts in code (`TEXT("…")`). The keys themselves – `Category`, `meta`, `EditAnywhere` – are defined by Unreal and stay as they are.
+
+Example: moving properties into another category. Clicking `"Health"` in any `Category = "Health"` lists every property and function with this category, across all files. Each row names what it belongs to (`UHealthComponent::MaxHealth`). Untick what should stay, enter the new value, done.
+
+| Level | Values in U-macros | Texts in code |
 | --- | --- | --- |
-| Sicher | gleicher Schlüssel, gleicher Wert | gleicher Text im gleichen Aufruf, etwa beide in `BindAction(…)` |
-| Vermutlich | Unterkategorie (`Health|Regen`): ersetzt wird nur der vordere Teil | – |
-| Möglich | andere Groß-/Kleinschreibung, oder derselbe Text unter einem anderen Schlüssel oder im Code | derselbe Text in einem anderen Aufruf oder in einem U-Makro |
+| Certain | same key, same value | same text in the same call, e.g. both in `BindAction(…)` |
+| Likely | subcategory (`Health\|Regen`): only the leading part is replaced | – |
+| Possible | different letter case, or the same text under another key or in code | the same text in another call or in a U-macro |
 
-Enthält der neue Wert Leer- oder Sonderzeichen, bekommen Stellen ohne Anführungszeichen automatisch welche. Für Werte ist kein Core Redirect nötig: Kategorien und Anzeigenamen sind reine Editor-Anzeige.
+If the new value contains spaces or special characters, unquoted places get quotes automatically. Values need no core redirect: categories and display names are editor display only.
 
 ## Blueprints
 
-Die App beantwortet zwei Fragen getrennt:
+The app answers two questions separately:
 
-- **Kann ein Blueprint das Symbol verwenden?** Das steht sicher im C++-Code: `UPROPERTY`, `UFUNCTION`, `UCLASS`, `USTRUCT`, `UENUM` mit ihren Angaben wie `BlueprintCallable`, `BlueprintReadWrite`, `EditAnywhere`, `BlueprintImplementableEvent`, `BindWidget`, `SaveGame` oder `Config`. Zu jeder Angabe steht dabei, was sie beim Umbenennen bedeutet.
-- **Wird es tatsächlich verwendet?** Dafür liest die App die Namenstabellen aller `.uasset`- und `.umap`-Dateien im `Content`-Ordner. Dort speichert Unreal jeden Namen, den ein Asset verwendet. Stehen Name, Klasse und Modul gemeinsam in einem Asset, gilt die Nutzung als sehr sicher. Fehlt der Klassenbezug, als vermutlich oder möglich.
+- **Can a Blueprint use the symbol?** That is stated reliably by the C++ code: `UPROPERTY`, `UFUNCTION`, `UCLASS`, `USTRUCT`, `UENUM` with specifiers such as `BlueprintCallable`, `BlueprintReadWrite`, `EditAnywhere`, `BlueprintImplementableEvent`, `BindWidget`, `SaveGame` or `Config`. For each specifier the app explains what it means for a rename.
+- **Is it actually used?** For this the app reads the name tables of all `.uasset` and `.umap` files in the `Content` folder. Unreal stores every name an asset uses in there. If name, class and module appear together in one asset, usage is almost certain; without the class it is likely or possible.
 
-Auf Wunsch trägt die App einen **Core Redirect** in `Config/DefaultEngine.ini` ein (`ClassRedirects`, `StructRedirects`, `EnumRedirects` mit `ValueChanges`, `PropertyRedirects`, `FunctionRedirects`). Damit findet der Editor das Symbol sofort unter dem neuen Namen – die Blueprints funktionieren weiter, ohne dass du sie anfasst.
+On request the app adds a **core redirect** to `Config/DefaultEngine.ini` (`ClassRedirects`, `StructRedirects`, `EnumRedirects` with `ValueChanges`, `PropertyRedirects`, `FunctionRedirects`). The editor then finds the symbol under its new name right away – the Blueprints keep working without being touched.
 
-### Neue Namen fest in die Blueprints schreiben
+### Writing the new names permanently into the Blueprints
 
-`.uasset`-Dateien sind ein versionsabhängiges Binärformat. Sie von außen zu patchen wäre ein Glücksspiel mit deinem Content, deshalb schreibt die App nie selbst in ein Asset. Stattdessen lässt sie das die Engine tun. Der Knopf **Blueprints** in der Kopfleiste führt zwei Schritte aus und zeigt dabei die Ausgabe an:
+`.uasset` files are a version-dependent binary format. Patching them from outside would be a gamble with your content, so the app never writes to an asset itself. Instead it lets the engine do it. The **Blueprints** button in the header bar runs two steps and shows their output:
 
-1. **Projekt kompilieren** – ruft das Build-Skript der Engine für das Editor-Target auf. Wer lieber in der IDE baut, überspringt den Schritt.
-2. **Assets neu speichern** – startet `UnrealEditor-Cmd` mit `-run=ResavePackages` nur für die Assets, in denen der alte Name steht. Unreal lädt sie, wendet den Redirect an und speichert sie.
+1. **Compile project** – calls the engine's build script for the editor target. If you prefer building in your IDE, skip this step.
+2. **Resave assets** – starts `UnrealEditor-Cmd` with `-run=ResavePackages` for exactly the assets that contain the old name. Unreal loads them, applies the redirect and saves them.
 
-Danach liest die App die Namenstabellen erneut und zeigt je Asset, ob der alte Name verschwunden ist. Erst dann bietet sie an, den Redirect wieder zu entfernen. Bleibt der alte Name in einem Asset stehen, den Redirect einfach stehen lassen – er kostet nichts.
+Afterwards the app reads the name tables again and shows per asset whether the old name is gone. Only then does it offer to remove the redirect. If the old name stays in an asset, simply keep the redirect – it costs nothing.
 
-- Die Engine wird über die `.uproject` gefunden (Epic Games Launcher, Registry bei Quelltext-Builds). Klappt das nicht, wählst du den Engine-Ordner einmal von Hand.
-- Der Unreal Editor muss dabei geschlossen sein.
-- Vor dem Speichern werden die betroffenen Assets gesichert. Nimmst du die Umbenennung später zurück, gehen auch sie auf den alten Stand.
-- Dieser Teil wurde mit einem Stellvertreter für den Editor getestet, nicht gegen eine echte Engine-Installation. Beide Befehle stehen im Dialog zum Nachlesen und Kopieren.
+- The engine is located through the `.uproject` (Epic Games Launcher, registry for source builds). If that fails, choose the engine folder once by hand.
+- The Unreal Editor has to be closed while this runs.
+- The affected assets are backed up before saving. If you later undo the rename, they go back to their old state as well.
+- This part has been tested with a stand-in for the editor, not against a real engine installation. Both commands are shown in the dialog for reading and copying.
 
-Zwei Fälle brauchen Handarbeit im Editor und werden deshalb ausdrücklich angezeigt: `BindWidget`-Variablen (das Widget im Widget-Blueprint muss gleich heißen) und umbenannte Parameter von Blueprint-Funktionen (Pin-Namen).
+Two cases need manual work in the editor and are pointed out explicitly: `BindWidget` variables (the widget in the Widget Blueprint must have the same name) and renamed parameters of Blueprint functions (pin names).
 
-## Berücksichtigte Regeln
+## Rules that are checked
 
-- **C++:** gültige Bezeichner, reservierte Schlüsselwörter, Namenskollisionen in der Klasse samt Basis- und abgeleiteten Klassen, Verdeckung durch Parameter und lokale Variablen, Überladungen (werden gemeinsam umbenannt), virtuelle Funktionen mit allen Overrides.
-- **Unreal:** Pflicht-Präfixe für reflektierte Typen (`A`, `U`, `F`), Interface-Paare `U…`/`I…`, `E` für Enums, `b` für bool, PascalCase, Groß-/Kleinschreibung bei reflektierten Namen, automatisch vergebene Namen (`_Implementation`, `_Validate`, `Execute_`).
-- **Gesperrt** sind Funktionen, die eine Engine-Funktion überschreiben (`BeginPlay`, `Tick` …), und alles, was im gewählten Ordner nicht deklariert ist.
-- **Klassen:** Auf Wunsch werden `MyActor.h` und `MyActor.cpp` mit umbenannt und alle `#include`-Zeilen samt `MyActor.generated.h` angepasst.
-- Kodierung, BOM und Zeilenenden jeder Datei bleiben erhalten.
+- **C++:** valid identifiers, reserved keywords, name collisions in the class including base and derived classes, hiding by parameters and local variables, overloads (renamed together), virtual functions with all overrides.
+- **Unreal:** mandatory prefixes for reflected types (`A`, `U`, `F`), interface pairs `U…`/`I…`, `E` for enums, `b` for bool, PascalCase, letter case of reflected names, automatically assigned names (`_Implementation`, `_Validate`, `Execute_`).
+- **Blocked:** functions that override an engine function (`BeginPlay`, `Tick` …) and everything that is not declared in the chosen folder.
+- **Classes:** on request `MyActor.h` and `MyActor.cpp` are renamed too and all `#include` lines including `MyActor.generated.h` are adjusted.
+- Encoding, BOM and line endings of every file are preserved.
 
 ## Backups
 
-Vor jeder Umbenennung sichert die App alle Quelldateien des Ordners und die betroffene `.ini`. Die Backups liegen in `<Projekt>/Saved/UERefactorStudio/Backups`, also außerhalb von `Source`, damit Unreal die Kopien nicht mitkompiliert. Ohne `.uproject` liegen sie im Benutzerordner der App; der Pfad steht unten in der Statuszeile.
+Before every rename the app backs up all source files of the folder and the affected `.ini`. Backups live in `<Project>/Saved/UERefactorStudio/Backups`, i.e. outside of `Source`, so Unreal does not compile the copies. Without a `.uproject` they live in the app's user folder; the path is shown in the status bar.
 
-- **Rückgängig** in der Kopfleiste nimmt die letzte Umbenennung zurück.
-- **Backups** zeigt alle Stände zum Wiederherstellen oder Löschen. „Jetzt sichern“ legt von Hand einen an.
-- Vor jedem Wiederherstellen wird der aktuelle Stand selbst gesichert. Auch das Zurückspielen lässt sich also zurücknehmen.
-- Schlägt eine Umbenennung mittendrin fehl, wird der gesicherte Stand sofort zurückgespielt.
+- **Undo** in the header bar reverts the last rename.
+- **Backups** lists all states for restoring or deleting. "Back up now" creates one by hand.
+- Before every restore the current state is backed up itself, so a restore can be undone too.
+- If a rename fails halfway, the saved state is put back immediately.
 
-## Grenzen
+## Limits
 
-Die App analysiert den Code selbst, ohne Compiler und ohne Engine-Header. Das macht sie schnell (3000 Dateien in unter einer Sekunde) und unabhängig von Build-Einstellungen, hat aber Grenzen:
+The app analyses the code itself, without a compiler and without engine headers. That makes it fast (3000 files in under a second) and independent of build settings, but it has limits:
 
-- Objekttypen werden aus Deklarationen, `Cast<T>`, `auto`, Schleifen und Unreal-Containern hergeleitet. Wo das nicht gelingt, etwa bei Rückgabewerten von Engine-Funktionen oder eigenem `operator[]`, erscheint die Stelle als „Vermutlich“ oder „Möglich“ statt als „Sicher“.
-- Namen, die erst ein Makro zusammensetzt (`##`), werden nicht gefunden. Argumente unbekannter Makros gelten als „Möglich“.
-- In `#if … #else`-Blöcken wird der erste Zweig strukturell ausgewertet. Fundstellen im `#else`-Zweig gelten als „Möglich“.
-- Die Blueprint-Erkennung ist eine Prüfung auf Namen, kein Auswerten der Graphen. Ein Treffer ohne Klassenbezug kann etwas Gleichnamiges sein.
-- Texte im Code haben keine Bedeutung, die sich prüfen ließe. Ob `TEXT("Muzzle")` ein Socket-Name ist, den auch ein Asset kennt, weiß die App nicht – sie weist bei Aufrufen wie `BindAction(…)` darauf hin.
-- Schreibgeschützte Dateien (zum Beispiel unter Perforce nicht ausgecheckt) werden erkannt und nicht angefasst – vorher auschecken.
-- Der Compiler bleibt die letzte Instanz: Nach dem Umbenennen einmal bauen. Meldet er eine vergessene Stelle, hilft „Rückgängig“ oder ein zweiter Durchlauf mit dieser Stelle ausgewählt.
+- Object types are derived from declarations, `Cast<T>`, `auto`, loops and Unreal containers. Where that fails – return values of engine functions, a custom `operator[]` – the place appears as "Likely" or "Possible" instead of "Certain".
+- Names that only a macro assembles (`##`) are not found. Arguments of unknown macros count as "Possible".
+- In `#if … #else` blocks the first branch is evaluated structurally. Occurrences in the `#else` branch count as "Possible".
+- Blueprint detection checks names, it does not evaluate graphs. A match without a class reference may be something else with the same name.
+- Texts in code have no meaning that could be checked. Whether `TEXT("Muzzle")` is a socket name an asset knows as well, the app cannot tell – it points this out for calls such as `BindAction(…)`.
+- Read-only files (for example not checked out in Perforce) are detected and left alone – check them out first.
+- The compiler has the last word: build once after renaming. If it reports a missed place, use "Undo" or run a second pass with that place selected.
 
-## Tests
-
-```
-npm test
-```
-
-führt 23 End-to-End-Tests der Engine an einer Kopie des Beispielprojekts aus: Auflösung, Umbenennen, Werte und Texte, Core Redirects, Backup und Wiederherstellen, Kodierungen, Blueprint-Erkennung, das Aktualisieren der Assets (mit Stellvertreter-Editor) und schwierige Unreal-Konstrukte.
-
-Die Assets im Beispielprojekt sind Platzhalter mit einer Namenstabelle im Unreal-Format. Sie lassen sich nicht im Editor öffnen.
-
-## Aufbau
+## Development
 
 ```
-main.js, preload.js   Fenster und Brücke zur Oberfläche (Electron)
-engine/               Lexer, Parser, Projekt-Index, Verwendungssuche, Werte, Regeln, Blueprint-Erkennung,
-                      Engine-Anbindung, Umbenennen, Backups – reines Node.js ohne Abhängigkeiten
-renderer/             Oberfläche (HTML, CSS, JavaScript ohne Framework)
-sample/DemoProject/   Beispielprojekt
-test/                 Tests
+npm test        # 25 end-to-end tests of the engine, no dependencies needed
+npm start       # run the app (needs npm install)
+npm run smoke   # start the app, open the sample project, select a symbol, exit
 ```
+
+The tests work on a copy of the sample project and cover resolving, renaming symbols, files and values, core redirects, backup and restore, encodings, Blueprint detection, updating assets (with a stand-in editor), both languages and difficult Unreal constructs. The assets in the sample project are placeholders with a name table in the Unreal format; they cannot be opened in the editor.
+
+```
+main.js, preload.js   window and bridge to the UI (Electron)
+engine/               lexer, parser, project index, usage search, values, files, rules, Blueprint detection,
+                      engine integration, rename, backups – plain Node.js without dependencies
+engine/locales/       translations (English is the source language)
+renderer/             user interface (HTML, CSS, JavaScript without a framework)
+sample/DemoProject/   sample project
+test/                 tests
+```
+
+### Releases
+
+Pushing a tag `vX.Y.Z` builds the Windows installer, the portable `.exe` and the macOS `.dmg` files in GitHub Actions and publishes them as a release. The release notes are taken from `CHANGELOG.md`. Every push also runs the tests and a smoke test of the real app on Windows and macOS.
+
+### Translations
+
+English texts in the source are the keys. To add a language, copy `engine/locales/de.json`, translate the values and register the file in `engine/i18n.js`.
+
+## License
+
+MIT

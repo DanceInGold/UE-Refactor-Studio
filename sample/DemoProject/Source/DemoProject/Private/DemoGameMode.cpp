@@ -32,12 +32,12 @@ void ADemoGameMode::CheckWinCondition()
 	}
 
 	const FName DamageProp = GET_MEMBER_NAME_CHECKED(ADemoCharacter, AttackDamage);
-	UE_LOG(LogDemo, Log, TEXT("Eigenschaft: %s"), *DamageProp.ToString());
+	UE_LOG(LogDemo, Log, TEXT("Property: %s"), *DamageProp.ToString());
 
-	// Reflection per Name: wird beim Umbenennen leicht vergessen
+	// Reflection by name: easy to forget when renaming
 	if (UFunction* Fn = ADemoEnemy::StaticClass()->FindFunctionByName(TEXT("Taunt")))
 	{
-		UE_LOG(LogDemo, Log, TEXT("Gefunden: %s"), *Fn->GetName());
+		UE_LOG(LogDemo, Log, TEXT("Found: %s"), *Fn->GetName());
 	}
 
 	auto DamageAll = [this](float Amount)
@@ -52,6 +52,6 @@ void ADemoGameMode::CheckWinCondition()
 #if WITH_EDITOR
 	GetUnknownThing()->Health = 0.f;
 #else
-	UE_LOG(LogDemo, Log, TEXT("Kein Editor"));
+	UE_LOG(LogDemo, Log, TEXT("No editor"));
 #endif
 }

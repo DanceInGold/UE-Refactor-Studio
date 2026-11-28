@@ -1,7 +1,7 @@
 'use strict';
-// Heuristischer Struktur-Parser für Unreal-C++: erkennt Klassen, Structs, Enums, Funktionen,
-// Variablen, Delegates, Typedefs und die U-Makros (UCLASS, UPROPERTY, UFUNCTION ...).
-// Er arbeitet ohne Compiler und ohne Engine-Header und ist deshalb auf Robustheit ausgelegt.
+// Heuristic structure parser for Unreal C++: recognises classes, structs, enums, functions,
+// variables, delegates, typedefs and the U-macros (UCLASS, UPROPERTY, UFUNCTION ...).
+// It works without a compiler and without engine headers and is therefore built for robustness.
 
 const { T, F_PP, F_INACTIVE } = require('./lexer');
 
@@ -16,7 +16,7 @@ const BUILTIN = new Set(['void', 'bool', 'char', 'wchar_t', 'char8_t', 'char16_t
 const NOT_FN_NAME = new Set(['if', 'while', 'for', 'switch', 'return', 'sizeof', 'decltype', 'alignas', 'alignof', 'noexcept',
   'static_assert', 'requires', 'catch', 'throw', 'typeid', 'new', 'delete', 'defined', 'else', 'do', 'case']);
 
-// Wrapper-Typen: ptr = verhält sich wie ein Zeiger (->), cont = Container
+// Wrapper types: ptr = behaves like a pointer (->), cont = container
 const WRAPPERS = {
   TObjectPtr: 'ptr', TWeakObjectPtr: 'ptr', TSharedPtr: 'ptr', TSharedRef: 'ptr', TUniquePtr: 'ptr', TWeakPtr: 'ptr',
   TSoftObjectPtr: 'ptr', TScriptInterface: 'ptr', TWeakInterfacePtr: 'ptr', TStrongObjectPtr: 'ptr', TNonNullPtr: 'ptr',
@@ -45,7 +45,7 @@ function makeView(tok) {
     if (c === 40 || c === 91 || c === 123) stack.push(k);
     else if (c === 41 || c === 93 || c === 125) {
       const want = c === 41 ? 40 : c === 93 ? 91 : 123;
-      // nächstes passendes Gegenstück suchen (toleriert vereinzelte Unstimmigkeiten)
+      // find the nearest matching counterpart (tolerates occasional mismatches)
       let s = stack.length - 1;
       while (s >= 0 && text.charCodeAt(starts[A[stack[s]]]) !== want) s--;
       if (s >= 0) { const o = stack[s]; stack.length = s; match[o] = k; match[k] = o; }
@@ -89,7 +89,7 @@ function makeView(tok) {
     }
     return -1;
   };
-  V.splitCommas = (s, e) => { // Bereich [s,e) an Kommas der obersten Ebene teilen
+  V.splitCommas = (s, e) => { // split the range [s,e) at top-level commas
     const parts = []; let from = s, angle = 0;
     for (let j = s; j < e; j++) {
       if (V.isP(j, '(') || V.isP(j, '[') || V.isP(j, '{')) { if (match[j] < 0 || match[j] >= e) break; j = match[j]; continue; }
@@ -128,7 +128,7 @@ function parseType(V, s, e, depth) {
 }
 
 function parseSpecList(V, s, e) {
-  // Liste "Key, Key=Value, meta=(A=B, C)" -> { specs: Map, meta: Map }
+  // List "Key, Key=Value, meta=(A=B, C)" -> { specs: Map, meta: Map }
   const specs = new Map(), meta = new Map(), order = [];
   for (const p of V.splitCommas(s, e)) {
     if (!V.isId(p.s)) continue;
@@ -169,7 +169,7 @@ function parseFile(tok) {
           const m = match[j];
           if (m < 0 || m >= end) return { s: k, e: end, term: '', next: end };
           if (isP(j, '(') && angle === 0) {
-            // Annotations-Makro (UPROPERTY(...), GENERATED_BODY() ...) zählt nicht als Parameterliste
+            // an annotation macro (UPROPERTY(...), GENERATED_BODY() ...) does not count as a parameter list
             const ann = firstParen < 0 && topAssign < 0 && isId(j - 1) && (j - 1 === k || !isId(j - 2)) && isMacroName(tx(j - 1)) &&
               (isId(m + 1) || isP(m + 1, '~') || isP(m + 1, '['));
             if (!ann) { if (firstParen < 0) firstParen = j; lastClose = m; }
@@ -249,7 +249,7 @@ function parseFile(tok) {
       if (isP(k, ';') || isP(k, '}')) { k++; continue; }
       if (isP(k, '{')) { k = match[k] > k ? match[k] + 1 : k + 1; continue; }
       const st = collect(k, end);
-      try { classify(st, ctx); } catch (err) { /* einzelne Anweisung überspringen */ }
+      try { classify(st, ctx); } catch (err) { /* skip this single statement */ }
       k = st.next > k ? st.next : k + 1;
     }
   }
@@ -358,7 +358,7 @@ function parseFile(tok) {
     out.classes.push(cls);
     if (st.close > st.open) {
       parseScope(st.open + 1, st.close, { cls, ns: ctx.ns });
-      // "struct FInner { ... } Inner;" deklariert zugleich eine Variable
+      // "struct FInner { ... } Inner;" also declares a variable
       if (isId(st.close + 1) && isP(st.close + 2, ';')) {
         out.variables.push({ kind: 'variable', name: tx(st.close + 1), k: st.close + 1, owner: ctx.cls ? ctx.cls.name : null,
           type: { core: cls.name, wrappers: [] }, macro: null, isStatic: false, isBitfield: false, ns: ctx.ns, spanS: st.s, spanE: st.close + 2 });
@@ -413,7 +413,7 @@ function parseFile(tok) {
     return params;
   }
 
-  // Operatoren sind keine umbenennbaren Symbole, liefern aber Kontext (Klasse, Parameter, Rumpf)
+  // Operators are not renameable symbols, but they provide context (class, parameters, body)
   function parseOperator(r, st, ctx) {
     const e = st.e;
     let o = -1;
@@ -441,7 +441,7 @@ function parseFile(tok) {
     if (NOT_FN_NAME.has(name)) return;
     const close = match[p];
     if (close < 0) return;
-    // "const FName Foo::Bar(TEXT("x"));" ist eine Variablendefinition mit Konstruktor-Argumenten, keine Funktion
+    // "const FName Foo::Bar(TEXT("x"));" is a variable definition with constructor arguments, not a function
     if (st.term === ';' && (V.ty(p + 1) === T.STR || V.ty(p + 1) === T.NUM || V.ty(p + 1) === T.CHR || isId(p + 1, 'TEXT'))) return;
     let owner = ctx.cls ? ctx.cls.name : null, qualified = false, isDtor = false;
     let b = nameK - 1, typeEnd = nameK;

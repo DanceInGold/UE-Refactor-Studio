@@ -1,6 +1,7 @@
 'use strict';
-// Baut aus den ausgewählten Fundstellen einen Änderungsplan, zeigt ihn als Vorher/Nachher
-// und führt ihn aus: Backup -> Dateien schreiben -> Dateien umbenennen -> Core Redirect.
+// Builds a change plan from the selected occurrences, shows it as before/after
+// and executes it: backup -> write files -> rename files -> core redirect.
+const { T } = require('./i18n');
 const fs = require('fs');
 const path = require('path');
 const { readText, writeText, decode, encode, writeAtomic } = require('./textio');
@@ -15,23 +16,30 @@ function buildPlan(P, sym, newName, occs, fileInfo, redirect, opts) {
     perFile.get(fileId).push({ start, end, text, category });
   };
   let count = 0;
+  const fileRenames = [];
+  const problems = [];
+  const pushFileRename = (file, toName) => {
+    const to = path.join(path.dirname(file.abs), toName);
+    if (fs.existsSync(to) && to.toLowerCase() !== file.abs.toLowerCase()) problems.push((T('The file') + ' ') + path.basename(to) + (' ' + T('already exists.')));
+    fileRenames.push({ fileId: file.id, from: file.abs, to, fromRel: file.rel, toRel: path.relative(P.root, to).split(path.sep).join('/') });
+  };
   for (const o of occs) {
     if (o.category === 'include' || o.level === 'excluded') continue;
     const on = selected ? selected.has(o.id) : o.checked;
     if (!on) continue;
+    if (o.category === 'file') { // the file itself (file rename symbol)
+      const file = P.fileById(o.fileId);
+      if (file) pushFileRename(file, newName + path.extname(file.name));
+      continue;
+    }
     add(o.fileId, o.start, o.end, o.variant.make(newName), o.category); count++;
   }
-  const fileRenames = [];
-  const problems = [];
   if (opts.renameFiles && fileInfo) {
     const newBase = stripPrefix(sym.kind === 'interface' ? 'I' + newName.slice(1) : newName);
     if (newBase !== fileInfo.base) {
       for (const f of fileInfo.files) {
-        const file = P.fileById(f.fileId); if (!file) continue;
-        const to = path.join(path.dirname(file.abs), newBase + f.ext);
-        const clash = fs.existsSync(to) && to.toLowerCase() !== file.abs.toLowerCase();
-        if (clash) problems.push('Die Datei ' + path.basename(to) + ' existiert bereits.');
-        fileRenames.push({ fileId: f.fileId, from: file.abs, to, fromRel: file.rel, toRel: path.relative(P.root, to).split(path.sep).join('/') });
+        const file = P.fileById(f.fileId);
+        if (file) pushFileRename(file, newBase + f.ext);
       }
       for (const inc of fileInfo.includes) { add(inc.fileId, inc.start, inc.end, newBase, 'include'); count++; }
     }
@@ -112,7 +120,7 @@ function addRedirectLine(iniPath, line) {
 }
 
 function renameFile(from, to) {
-  if (from.toLowerCase() === to.toLowerCase() && from !== to) { // nur Groß-/Kleinschreibung
+  if (from.toLowerCase() === to.toLowerCase() && from !== to) { // letter case only
     const tmp = from + '.uers-rename';
     fs.renameSync(from, tmp); fs.renameSync(tmp, to);
   } else fs.renameSync(from, to);
@@ -120,23 +128,23 @@ function renameFile(from, to) {
 
 function applyPlan(P, plan, backups, label, extraFiles) {
   if (plan.problems.length) throw new Error(plan.problems[0]);
-  // 1. Stimmt der Stand auf der Platte noch mit dem analysierten überein?
+  // 1. Does the state on disk still match what was analysed?
   for (const fileId of plan.perFile.keys()) {
     const file = P.fileById(fileId);
-    if (!file) throw new Error('Eine betroffene Datei ist nicht mehr vorhanden. Bitte neu einlesen.');
-    let cur; try { cur = readText(file.abs); } catch (e) { throw new Error(file.rel + ' kann nicht gelesen werden.'); }
-    if (cur.hash !== file.hash) throw new Error(file.rel + ' wurde seit der Analyse geändert. Bitte neu einlesen und die Vorschau erneut prüfen.');
-    try { fs.accessSync(file.abs, fs.constants.W_OK); } catch (e) { throw new Error(file.rel + ' ist schreibgeschützt (eventuell durch die Versionsverwaltung gesperrt).'); }
+    if (!file) throw new Error(T('An affected file no longer exists. Please rescan.'));
+    let cur; try { cur = readText(file.abs); } catch (e) { throw new Error(file.rel + (' ' + T('cannot be read.'))); }
+    if (cur.hash !== file.hash) throw new Error(file.rel + (' ' + T('has changed since the analysis. Please rescan and review the preview again.')));
+    try { fs.accessSync(file.abs, fs.constants.W_OK); } catch (e) { throw new Error(file.rel + (' ' + T('is read-only (possibly locked by version control).'))); }
   }
   // 2. Backup
   const extra = (plan.redirect ? [plan.redirect.iniPath] : []).concat(extraFiles || []);
   const created = plan.fileRenames.map((r) => r.toRel);
   const backup = backups.create({
     root: P.root, files: P.files.map((f) => f.abs), extra, created, kind: 'rename', label,
-    detail: plan.count + (plan.count === 1 ? ' Stelle' : ' Stellen') + ' in ' + plan.perFile.size + (plan.perFile.size === 1 ? ' Datei' : ' Dateien') +
-      (plan.fileRenames.length ? ', ' + plan.fileRenames.length + ' Dateien umbenannt' : '') + (plan.redirect ? ', Core Redirect' : ''),
+    detail: plan.count + (plan.count === 1 ? (' ' + T('place')) : (' ' + T('places'))) + ' in ' + plan.perFile.size + (plan.perFile.size === 1 ? (' ' + T('file')) : (' ' + T('files'))) +
+      (plan.fileRenames.length ? ', ' + plan.fileRenames.length + (' ' + T('files renamed')) : '') + (plan.redirect ? T(', core redirect') : ''),
   });
-  // 3. Ausführen; bei einem Fehler wird der gesicherte Stand sofort zurückgespielt
+  // 3. Execute; on failure the saved state is restored immediately
   try {
     for (const [fileId, edits] of plan.perFile) {
       const file = P.fileById(fileId);
@@ -147,8 +155,8 @@ function applyPlan(P, plan, backups, label, extraFiles) {
     if (plan.redirect) redirectResult = addRedirectLine(plan.redirect.iniPath, plan.redirect.line);
     return { backupId: backup.id, count: plan.count, files: plan.perFile.size, renamed: plan.fileRenames.length, redirect: redirectResult };
   } catch (err) {
-    try { backups.restore(backup.id, [], { noSafety: true }); } catch (e2) { /* Backup bleibt für manuelles Wiederherstellen erhalten */ }
-    const e = new Error('Die Änderung ist fehlgeschlagen und wurde zurückgenommen: ' + err.message);
+    try { backups.restore(backup.id, [], { noSafety: true }); } catch (e2) { /* the backup stays available for manual restore */ }
+    const e = new Error((T('The change failed and was rolled back:') + ' ') + err.message);
     e.backupId = backup.id; throw e;
   }
 }

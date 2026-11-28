@@ -14,6 +14,6 @@ void UDemoHUDWidget::Refresh(ADemoCharacter* Character)
 	if (StateLabel)
 	{
 		const bool bDead = Character->State == EDemoState::Dead;
-		StateLabel->SetText(FText::FromString(bDead ? TEXT("Besiegt") : TEXT("Am Leben")));
+		StateLabel->SetText(FText::FromString(bDead ? TEXT("Defeated") : TEXT("Alive")));
 	}
 }

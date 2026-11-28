@@ -5,7 +5,7 @@
 #include "Interactable.h"
 #include "DemoEnemy.generated.h"
 
-/** Gegner: erbt vom Spielercharakter und ist interagierbar. */
+/** Enemy: derives from the player character and is interactable. */
 UCLASS()
 class DEMOPROJECT_API ADemoEnemy : public ADemoCharacter, public IInteractable
 {

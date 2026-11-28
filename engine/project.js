@@ -1,6 +1,6 @@
 'use strict';
-// Liest einen Quellordner ein und baut daraus den Projekt-Index:
-// Klassen mit Vererbung, Mitglieder, Enums, globale Symbole, Module und Projektwurzel.
+// Scans a source folder and builds the project index from it:
+// classes with inheritance, members, enums, global symbols, modules and the project root.
 const fs = require('fs');
 const path = require('path');
 const { lex } = require('./lexer');
@@ -17,7 +17,7 @@ function findUp(dir, test, maxUp) {
   let cur = dir;
   for (let i = 0; i < (maxUp || 12); i++) {
     let names = [];
-    try { names = fs.readdirSync(cur); } catch (e) { /* nicht lesbar */ }
+    try { names = fs.readdirSync(cur); } catch (e) { /* not readable */ }
     const hit = names.find(test);
     if (hit) return { dir: cur, file: path.join(cur, hit), name: hit };
     const parent = path.dirname(cur);
@@ -80,10 +80,10 @@ class Project {
     for (let i = 0; i < list.length; i++) {
       try {
         const st = fs.statSync(list[i]);
-        if (st.size > 8 * 1024 * 1024) continue; // generierte Riesendateien überspringen
+        if (st.size > 8 * 1024 * 1024) continue; // skip huge generated files
         const f = this.loadFile(list[i], st);
         this.files.push(f); this.byAbs.set(f.abs, f);
-      } catch (e) { /* unlesbare Datei überspringen */ }
+      } catch (e) { /* skip unreadable file */ }
       if (i % 25 === 0) {
         if (onProgress) onProgress({ phase: 'scan', done: i + 1, total: list.length });
         await new Promise((r) => setImmediate(r));
@@ -94,7 +94,7 @@ class Project {
     return this;
   }
 
-  // Prüft Änderungen auf der Platte und liest betroffene Dateien neu ein.
+  // Checks for changes on disk and re-reads affected files.
   refresh(force) {
     const list = walk(this.root, []).sort();
     const seen = new Set(list);
@@ -109,7 +109,7 @@ class Project {
         const f = this.loadFile(abs, st);
         if (prev && prev.hash === f.hash) { prev.mtimeMs = st.mtimeMs; files.push(prev); continue; }
         files.push(f); changed++;
-      } catch (e) { /* überspringen */ }
+      } catch (e) { /* skip */ }
     }
     for (const f of this.files) if (!seen.has(f.abs)) changed++;
     if (changed) {
@@ -167,8 +167,8 @@ class Project {
     }
   }
 
-  // --- Vererbung ---
-  ancestors(name) { // Projektklassen oberhalb von name (ohne name), nächste zuerst
+  // --- inheritance ---
+  ancestors(name) { // project classes above name (excluding name), nearest first
     const out = [], seen = new Set([name]); const queue = [name];
     while (queue.length) {
       const c = this.classes.get(queue.shift());
@@ -177,7 +177,7 @@ class Project {
     }
     return out;
   }
-  engineBases(name) { // Basisklassen, die nicht im Projekt liegen
+  engineBases(name) { // base classes that are not part of the project
     const out = new Set();
     for (const c of [name].concat(this.ancestors(name))) {
       const info = this.classes.get(c); if (!info) continue;
@@ -198,7 +198,7 @@ class Project {
     const info = this.classes.get(cls);
     return !!info && (info.members.has(member) || info.defs.has(member));
   }
-  findMember(cls, member) { // nächstliegende Deklaration in cls oder Projekt-Vorfahren
+  findMember(cls, member) { // nearest declaration in cls or its project ancestors
     for (const c of [cls].concat(this.ancestors(cls))) {
       const info = this.classes.get(c); if (!info) continue;
       const recs = info.members.get(member) || info.defs.get(member);
@@ -206,7 +206,7 @@ class Project {
     }
     return null;
   }
-  rootDeclarer(cls, member) { // oberste Projektklasse, die das Mitglied deklariert
+  rootDeclarer(cls, member) { // topmost project class that declares the member
     let best = this.declares(cls, member) ? cls : null;
     for (const a of this.ancestors(cls)) if (this.declares(a, member)) best = a;
     return best;
@@ -226,7 +226,7 @@ class Project {
     const stop = this.projectRoot ? path.dirname(this.projectRoot) : path.dirname(this.root);
     let cur = dir, found = null;
     for (let i = 0; i < 12 && cur !== stop; i++) {
-      let names = []; try { names = fs.readdirSync(cur); } catch (e) { /* weiter */ }
+      let names = []; try { names = fs.readdirSync(cur); } catch (e) { /* keep going */ }
       const hit = names.find((n) => /\.Build\.cs$/i.test(n));
       if (hit) { found = hit.replace(/\.Build\.cs$/i, ''); break; }
       const parent = path.dirname(cur); if (parent === cur) break; cur = parent;
@@ -247,7 +247,7 @@ class Project {
         const pc = path.join(plugins, ent.name, 'Content');
         if (fs.existsSync(pc)) out.push(pc);
       }
-    } catch (e) { /* keine Plugins */ }
+    } catch (e) { /* no plugins */ }
     return out;
   }
 }

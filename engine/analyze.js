@@ -1,9 +1,10 @@
 'use strict';
-// Symbolauflösung und Verwendungssuche.
-// Jede Fundstelle bekommt eine Stufe: 'certain' (sicher), 'likely' (vermutlich),
-// 'possible' (möglich) oder 'excluded' (gleichnamig, gehört aber zu etwas anderem).
+// Symbol resolution and usage search.
+// Every occurrence gets a level: 'certain', 'likely',
+// 'possible' or 'excluded' (same name, but belongs to something else).
+const { T } = require('./i18n');
 const path = require('path');
-const { T, F_DEFNAME, F_INCLUDE, tokenAt, commentAt, lineOf, isIdChar } = require('./lexer');
+const { T: TK, F_DEFNAME, F_INCLUDE, tokenAt, commentAt, lineOf, isIdChar } = require('./lexer');
 const { WRAPPERS, BUILTIN } = require('./parser');
 
 const KEYWORDS = new Set(('alignas alignof and and_eq asm auto bitand bitor bool break case catch char char8_t char16_t char32_t class ' +
@@ -35,7 +36,7 @@ const COMMON_ENGINE = new Set(['BeginPlay', 'EndPlay', 'Tick', 'TickComponent', 
 const RANK = { certain: 3, likely: 2, possible: 1, excluded: 0 };
 const R = (level, reason, role) => ({ level, reason, role });
 
-// ---------------------------------------------------------------- Kontext
+// ---------------------------------------------------------------- context
 
 function enclosingFn(file, k) {
   const spans = file.fnSpans;
@@ -66,7 +67,7 @@ function inUMacro(file, k) {
     const V = file.V; let key = null;
     if (V.isP(k - 1, '=') && V.isId(k - 2)) key = V.tx(k - 2).toLowerCase();
     let owner = list[res].cls;
-    if (!owner) { // UCLASS/USTRUCT stehen vor der Klasse
+    if (!owner) { // UCLASS/USTRUCT come before the class
       const c = file.model.classes.find((x) => x.macro && x.macro.open === list[res].open);
       if (c) owner = c.name;
     }
@@ -75,7 +76,7 @@ function inUMacro(file, k) {
   return null;
 }
 
-// ---------------------------------------------------------------- lokale Variablen
+// ---------------------------------------------------------------- local variables
 
 function fnLocals(file, fn) {
   if (fn._locals) return fn._locals;
@@ -83,7 +84,7 @@ function fnLocals(file, fn) {
   for (const p of fn.params) if (p.k >= 0) out.push({ name: p.name, k: p.k, type: p.type, isParam: true, index: p.index, scopeEnd: fn.spanE, initStart: -1 });
   if (fn.bodyOpen >= 0 && fn.bodyClose > fn.bodyOpen) {
     const stack = [{ kind: 'block', end: fn.bodyClose }];
-    const scopeAfterParen = (close) => { // Gültigkeitsende für Deklarationen in if(...)/for(...)/Lambda-Parametern
+    const scopeAfterParen = (close) => { // end of scope for declarations in if(...)/for(...)/lambda parameters
       let j = close + 1;
       while (j < fn.bodyClose && (V.isId(j) || V.isP(j, '->') || V.isP(j, '::') || V.isP(j, '<') || V.isP(j, '>') || V.isP(j, '*') || V.isP(j, '&'))) {
         if (V.isId(j) && !['mutable', 'noexcept', 'const'].includes(V.tx(j)) && !V.isP(j - 1, '->') && !V.isP(j - 1, '::') && !V.isP(j - 1, '<')) break;
@@ -94,7 +95,7 @@ function fnLocals(file, fn) {
       return j;
     };
     for (let j = fn.bodyOpen + 1; j < fn.bodyClose; j++) {
-      if (V.ty(j) === T.P) {
+      if (V.ty(j) === TK.P) {
         if (V.isP(j, '(')) {
           const kw = V.isId(j - 1) ? V.tx(j - 1) : '';
           const kind = CONTROL.has(kw) ? 'control' : (V.isP(j - 1, ']') ? 'lambda' : 'call');
@@ -104,7 +105,7 @@ function fnLocals(file, fn) {
         else if (V.isP(j, ')') || V.isP(j, ']') || V.isP(j, '}')) { if (stack.length > 1) stack.pop(); }
         continue;
       }
-      if (V.ty(j) !== T.ID) continue;
+      if (V.ty(j) !== TK.ID) continue;
       const nx = j + 1;
       const top = stack[stack.length - 1];
       if (top.kind === 'call' || top.kind === 'idx') continue;
@@ -157,7 +158,7 @@ function findLocal(file, fn, name, k) {
   return best;
 }
 
-// ---------------------------------------------------------------- Typ-Herleitung für Ausdrücke
+// ---------------------------------------------------------------- type inference for expressions
 
 function chainBefore(V, j) {
   const steps = []; let guard = 0;
@@ -237,13 +238,13 @@ function evalSteps(P, file, steps, ctx, depth) {
     if (s.kind === 'index') {
       if (!cur || !cur.core) return null;
       if (cur.wrappers.length && kindOf(cur.wrappers[0]) === 'cont') cur = { core: cur.core, wrappers: cur.wrappers.slice(1) };
-      else if (!cur.wrappers.length && P.classes.has(cur.core)) return null; // eigener operator[]: Elementtyp unbekannt
+      else if (!cur.wrappers.length && P.classes.has(cur.core)) return null; // custom operator[]: element type unknown
       continue;
     }
     if (n === 0 || s.access === null) {
       if (s.kind === 'this') cur = ctx.cls ? { core: ctx.cls, wrappers: [] } : null;
       else if (s.kind === 'paren') {
-        // C-Cast "(Typ*)Ausdruck" oder geklammerter Ausdruck
+        // C cast "(Type*)expr" or parenthesised expression
         if (V.isP(s.s, '(') && V.match[s.s] > 0 && V.match[s.s] < s.e) cur = V.parseType(s.s + 1, V.match[s.s]);
         else cur = typeOfRange(P, file, s.s, s.e, ctx, depth + 1);
       } else if (s.kind === 'tcall') cur = V.parseType(s.ts, s.te);
@@ -303,7 +304,7 @@ function evalSteps(P, file, steps, ctx, depth) {
   return cur;
 }
 
-// Typ des Ausdrucks links von '.' bzw. '->' an Position opK
+// Type of the expression left of '.' or '->' at position opK
 function receiverType(P, file, opK, ctx) {
   const V = file.V;
   const ch = chainBefore(V, opK - 1);
@@ -322,7 +323,7 @@ function receiverType(P, file, opK, ctx) {
   return { engine: c };
 }
 
-// ---------------------------------------------------------------- Symbole
+// ---------------------------------------------------------------- symbols
 
 const stripPrefix = (name) => (/^[AUFSTI][A-Z]/.test(name) ? name.slice(1) : name);
 const DERIVED_SUFFIX = ['_Implementation', '_Validate'];
@@ -363,7 +364,7 @@ function memberSymbol(P, owner, rawName) {
     const inRoot = decls.filter((d) => d.owner === root && d.inClass);
     sym.overloads = inRoot.length;
     sym.isVirtual = decls.some((d) => d.flags && (d.flags.virtual || d.flags.override));
-    // "override" in der obersten Projektklasse bedeutet: die eigentliche Deklaration liegt außerhalb (Engine)
+    // "override" in the topmost project class means the real declaration lives outside (engine)
     sym.engineOverride = decls.some((d) => d.owner === root && d.flags && d.flags.override) && P.classes.has(root);
   }
   return sym;
@@ -472,14 +473,19 @@ function candidatesFor(P, name, ownerHint) {
   return out;
 }
 
-// Welches Symbol steht an dieser Stelle im Quelltext?
+// Which symbol is at this position in the source?
 function resolveAt(P, file, offset) {
   const i = tokenAt(file.tok, offset);
   if (i < 0) return null;
   const Values = require('./values');
-  // Texte und Zahlenwerte: eigener Symboltyp "Wert"
-  if (file.tok.types[i] === T.STR || file.tok.types[i] === T.NUM) return Values.valueSymbolAt(P, file, i);
-  if (file.tok.types[i] !== T.ID) return null;
+  // #include "MyActor.h": the file itself can be renamed
+  if (file.tok.types[i] === TK.STR && (file.tok.flags[i] & F_INCLUDE)) {
+    const inc = file.tok.includes.find((x) => x.tok === i);
+    return inc ? require('./files').fileSymbolForInclude(P, inc.path) : null;
+  }
+  // Texts and numeric values: their own symbol kind "value"
+  if (file.tok.types[i] === TK.STR || file.tok.types[i] === TK.NUM) return Values.valueSymbolAt(P, file, i);
+  if (file.tok.types[i] !== TK.ID) return null;
   const name = file.tok.text.slice(file.tok.starts[i], file.tok.ends[i]);
   if (KEYWORDS.has(name)) return null;
   const k = file.V.pos[i];
@@ -487,7 +493,7 @@ function resolveAt(P, file, offset) {
   if (k >= 0) {
     const rec = file.declAt.get(k);
     if (rec) { const s = symbolFromRec(P, rec); if (s) return s; }
-    const vs = Values.valueSymbolAt(P, file, i); // Wert ohne Anführungszeichen, z. B. Category=Item
+    const vs = Values.valueSymbolAt(P, file, i); // Unquoted value, e.g. Category=Item
     if (vs) return vs;
     const V = file.V;
     const ctx = ctxOf(file, k);
@@ -506,7 +512,7 @@ function resolveAt(P, file, offset) {
   }
   if (best) return best;
   const u = unknownSymbol(name);
-  if (cands.length) u.note = 'An dieser Stelle gehört der Name zu einem Typ außerhalb des Projekts (vermutlich Engine).';
+  if (cands.length) u.note = T('At this position the name belongs to a type outside the project (probably the engine).');
   return u;
 }
 
@@ -514,6 +520,7 @@ function symbolById(P, id) {
   const kind = id.slice(0, id.indexOf(':'));
   const rest = id.slice(id.indexOf(':') + 1);
   if (kind === 'v') return require('./values').symbolFromId(id);
+  if (kind === 'f') return require('./files').fileSymbol(P, rest);
   if (kind === 'm') { const ix = rest.lastIndexOf('::'); return memberSymbol(P, rest.slice(0, ix), rest.slice(ix + 2)); }
   if (kind === 't') return typeSymbol(P, rest);
   if (kind === 'g') return globalSymbol(P, rest.split('@')[0]);
@@ -535,25 +542,25 @@ function symbolById(P, id) {
   return null;
 }
 
-// ---------------------------------------------------------------- Einstufung einer Fundstelle
+// ---------------------------------------------------------------- classifying an occurrence
 
 function uniqueness(P, sym, text) {
   const others = (P.members.get(text) || []).filter((r) => !sym.family || !sym.family.has(r.owner));
-  if (others.length) return R('possible', 'Typ des Objekts nicht ermittelbar; auch ' + others[0].owner + ' hat ein Mitglied „' + text + '“');
-  if (COMMON_ENGINE.has(text)) return R('possible', 'Typ des Objekts nicht ermittelbar; der Name ist auch in der Engine üblich');
-  return R('likely', 'Typ des Objekts nicht ermittelbar, der Name ist im Projekt aber eindeutig');
+  if (others.length) return R('possible', (T('Object type could not be determined;') + ' ') + others[0].owner + (' ' + T('also has a member “')) + text + T('”'));
+  if (COMMON_ENGINE.has(text)) return R('possible', T('Object type could not be determined; the name is also common in the engine'));
+  return R('likely', T('Object type could not be determined, but the name is unique in the project'));
 }
 
 function classify(P, sym, variant, file, i) {
   const tok = file.tok;
   const k = file.V.pos[i];
   const text = variant.text;
-  if (tok.flags[i] & F_DEFNAME) return sym.kind === 'macro' ? R('certain', 'Makro-Definition', 'Deklaration') : R('excluded', 'Gleichnamiges Makro');
-  if (sym.kind === 'macro') return R('certain', 'Verwendung des Makros', 'Verwendung');
+  if (tok.flags[i] & F_DEFNAME) return sym.kind === 'macro' ? R('certain', T('Macro definition'), T('Declaration')) : R('excluded', T('Macro with the same name'));
+  if (sym.kind === 'macro') return R('certain', T('Use of the macro'), T('Usage'));
   if (k < 0) {
     if (sym.kind === 'local' || sym.kind === 'param') return null;
-    if (['class', 'struct', 'interface', 'enum', 'delegate', 'typedef'].includes(sym.kind)) return R('likely', 'Steht in einer Präprozessor-Zeile oder einem #else-Zweig', 'Verwendung');
-    return R('possible', 'Steht in einer Präprozessor-Zeile oder einem #else-Zweig und lässt sich nicht sicher zuordnen', 'Verwendung');
+    if (['class', 'struct', 'interface', 'enum', 'delegate', 'typedef'].includes(sym.kind)) return R('likely', T('Inside a preprocessor line or an #else branch'), T('Usage'));
+    return R('possible', T('Inside a preprocessor line or an #else branch and cannot be attributed reliably'), T('Usage'));
   }
   const V = file.V;
   const rec = file.declAt.get(k);
@@ -563,77 +570,77 @@ function classify(P, sym, variant, file, i) {
     case 'function': case 'variable': return classifyMember(P, sym, text, file, k, rec, isCall);
     case 'class': case 'struct': case 'interface': case 'enum': case 'delegate': case 'typedef': {
       if (rec) {
-        if (rec.kind === sym.rootDecl.kind || ['class', 'struct'].includes(rec.kind)) return R('certain', 'Deklaration des Typs', 'Deklaration');
-        if (rec.kind === 'function' && (rec.isCtor || rec.isDtor)) return R('certain', rec.isDtor ? 'Destruktor' : 'Konstruktor', rec.isDef ? 'Definition' : 'Deklaration');
-        if (rec.kind === 'enum' || rec.kind === 'delegate' || rec.kind === 'typedef') return R('certain', 'Deklaration des Typs', 'Deklaration');
-        return R('excluded', 'Gleichnamiges anderes Symbol');
+        if (rec.kind === sym.rootDecl.kind || ['class', 'struct'].includes(rec.kind)) return R('certain', T('Declaration of the type'), T('Declaration'));
+        if (rec.kind === 'function' && (rec.isCtor || rec.isDtor)) return R('certain', rec.isDtor ? T('Destructor') : T('Constructor'), rec.isDef ? T('Definition') : T('Declaration'));
+        if (rec.kind === 'enum' || rec.kind === 'delegate' || rec.kind === 'typedef') return R('certain', T('Declaration of the type'), T('Declaration'));
+        return R('excluded', T('Different symbol with the same name'));
       }
-      if (V.isP(prev, '.') || V.isP(prev, '->')) return R('possible', 'Mitgliedszugriff mit gleichem Namen wie der Typ');
+      if (V.isP(prev, '.') || V.isP(prev, '->')) return R('possible', T('Member access with the same name as the type'));
       const ctx = ctxOf(file, k);
-      if (findLocal(file, ctx.fn, text, k)) return R('excluded', 'Lokale Variable gleichen Namens');
-      let role = 'Typverwendung';
+      if (findLocal(file, ctx.fn, text, k)) return R('excluded', T('Local variable with the same name'));
+      let role = T('Type usage');
       const cr = file.model.classes.find((c) => c.bases.some((b) => b.k === k));
-      if (cr) role = 'Basisklasse';
-      else if (V.isP(k + 1, '::') && V.isId(k + 2, text)) role = 'Konstruktor';
-      else if (V.isP(k + 1, '::')) role = 'Qualifizierung';
-      else if (file.model.forwards.some((f) => f.k === k)) role = 'Vorwärtsdeklaration';
-      if (sym.duplicates) return R('likely', 'Der Typname ist im Projekt mehrfach deklariert', role);
-      return R('certain', 'Typname', role);
+      if (cr) role = T('Base class');
+      else if (V.isP(k + 1, '::') && V.isId(k + 2, text)) role = T('Constructor');
+      else if (V.isP(k + 1, '::')) role = T('Qualification');
+      else if (file.model.forwards.some((f) => f.k === k)) role = T('Forward declaration');
+      if (sym.duplicates) return R('likely', T('The type name is declared more than once in the project'), role);
+      return R('certain', T('Type name'), role);
     }
     case 'enumValue': {
       const en = sym.enumRec;
-      if (rec) return rec === sym.rootDecl ? R('certain', 'Deklaration des Enum-Werts', 'Deklaration') : R('excluded', 'Gleichnamiges anderes Symbol');
+      if (rec) return rec === sym.rootDecl ? R('certain', T('Declaration of the enum value'), T('Declaration')) : R('excluded', T('Different symbol with the same name'));
       if (V.isP(prev, '::')) {
         const q = V.isId(prev - 1) ? V.tx(prev - 1) : '';
-        if (q === en.name || (en.nsAlias && q === en.nsAlias)) return R('certain', 'Qualifiziert mit ' + q, 'Verwendung');
-        return R('excluded', 'Gehört zu ' + (q || 'einem anderen Bereich'));
+        if (q === en.name || (en.nsAlias && q === en.nsAlias)) return R('certain', (T('Qualified with') + ' ') + q, T('Usage'));
+        return R('excluded', (T('Belongs to') + ' ') + (q || T('another scope')));
       }
-      if (V.isP(prev, '.') || V.isP(prev, '->')) return R('excluded', 'Mitgliedszugriff');
+      if (V.isP(prev, '.') || V.isP(prev, '->')) return R('excluded', T('Member access'));
       const inEnum = enclosingEnum(file, k);
-      if (inEnum === en) return R('certain', 'Innerhalb des Enums', 'Verwendung');
-      if (en.scoped) return R('excluded', 'enum class: Werte brauchen den Enum-Namen davor');
+      if (inEnum === en) return R('certain', T('Inside the enum'), T('Usage'));
+      if (en.scoped) return R('excluded', T('enum class: values need the enum name in front'));
       const ctx = ctxOf(file, k);
-      if (findLocal(file, ctx.fn, text, k)) return R('excluded', 'Lokale Variable gleichen Namens');
+      if (findLocal(file, ctx.fn, text, k)) return R('excluded', T('Local variable with the same name'));
       const clash = (P.members.get(text) || []).length + (P.globals.get(text) || []).length + (P.enumValues.get(text) || []).length - 1;
-      return clash > 0 ? R('possible', 'Unqualifizierter Enum-Wert; der Name kommt mehrfach vor', 'Verwendung') : R('likely', 'Unqualifizierter Enum-Wert', 'Verwendung');
+      return clash > 0 ? R('possible', T('Unqualified enum value; the name occurs more than once'), T('Usage')) : R('likely', T('Unqualified enum value'), T('Usage'));
     }
     case 'freeFunction': case 'global': {
       if (rec) {
-        if ((rec.kind === 'function' || rec.kind === 'variable') && !rec.owner) return R('certain', rec.isDef ? 'Definition' : 'Deklaration', rec.isDef ? 'Definition' : 'Deklaration');
-        return R('excluded', 'Gleichnamiges anderes Symbol');
+        if ((rec.kind === 'function' || rec.kind === 'variable') && !rec.owner) return R('certain', rec.isDef ? T('Definition') : T('Declaration'), rec.isDef ? T('Definition') : T('Declaration'));
+        return R('excluded', T('Different symbol with the same name'));
       }
-      if (V.isP(prev, '.') || V.isP(prev, '->')) return R('excluded', 'Mitgliedszugriff auf ein Objekt');
-      const role = isCall ? 'Aufruf' : 'Verwendung';
+      if (V.isP(prev, '.') || V.isP(prev, '->')) return R('excluded', T('Member access on an object'));
+      const role = isCall ? T('Call') : T('Usage');
       if (V.isP(prev, '::')) {
-        if (!V.isId(prev - 1)) return R('certain', 'Global qualifiziert', role);
+        if (!V.isId(prev - 1)) return R('certain', T('Globally qualified'), role);
         const q = V.tx(prev - 1);
-        if ((sym.ns || []).includes(q)) return R('certain', 'Qualifiziert mit Namespace ' + q, role);
-        if (P.classes.has(q) || P.enums.has(q)) return R('excluded', 'Gehört zu ' + q);
-        return P.namespaces.has(q) ? R('excluded', 'Anderer Namespace ' + q) : R('possible', 'Qualifiziert mit ' + q, role);
+        if ((sym.ns || []).includes(q)) return R('certain', (T('Qualified with namespace') + ' ') + q, role);
+        if (P.classes.has(q) || P.enums.has(q)) return R('excluded', (T('Belongs to') + ' ') + q);
+        return P.namespaces.has(q) ? R('excluded', (T('Different namespace') + ' ') + q) : R('possible', (T('Qualified with') + ' ') + q, role);
       }
       const ctx = ctxOf(file, k);
-      if (findLocal(file, ctx.fn, text, k)) return R('excluded', 'Lokale Variable gleichen Namens');
-      if (ctx.cls && P.findMember(ctx.cls, text)) return R('excluded', 'Hier ist das Mitglied von ' + ctx.cls + ' gemeint');
-      if (inUMacro(file, k)) return R('excluded', 'Text in einem U-Makro');
-      if ((P.members.get(text) || []).length) return R('likely', 'Es gibt auch Klassenmitglieder mit diesem Namen', role);
-      return R('certain', 'Globales Symbol', role);
+      if (findLocal(file, ctx.fn, text, k)) return R('excluded', T('Local variable with the same name'));
+      if (ctx.cls && P.findMember(ctx.cls, text)) return R('excluded', (T('Here the member of') + ' ') + ctx.cls + (' ' + T('is meant')));
+      if (inUMacro(file, k)) return R('excluded', T('Text inside a U-macro'));
+      if ((P.members.get(text) || []).length) return R('likely', T('There are also class members with this name'), role);
+      return R('certain', T('Global symbol'), role);
     }
     case 'namespace':
-      if (rec && rec.kind === 'namespace') return R('certain', 'Namespace-Deklaration', 'Deklaration');
-      if (rec) return R('excluded', 'Gleichnamiges anderes Symbol');
-      if (V.isP(k + 1, '::') || V.isId(prev, 'namespace')) return R('certain', 'Namespace-Qualifizierung', 'Qualifizierung');
-      return R('possible', 'Name ohne Namespace-Bezug');
+      if (rec && rec.kind === 'namespace') return R('certain', T('Namespace declaration'), T('Declaration'));
+      if (rec) return R('excluded', T('Different symbol with the same name'));
+      if (V.isP(k + 1, '::') || V.isId(prev, 'namespace')) return R('certain', T('Namespace qualification'), T('Qualification'));
+      return R('possible', T('Name without namespace context'));
     case 'local': case 'param': {
       if (V.isP(prev, '.') || V.isP(prev, '->') || V.isP(prev, '::')) return null;
       const sc = sym.scope;
       if (file !== sc.file) return null;
       const loc = findLocal(file, sc.fn, text, k);
       if (loc !== sc.loc) return null;
-      return R('certain', k === sc.loc.k ? 'Deklaration' : 'Innerhalb der Funktion', k === sc.loc.k ? 'Deklaration' : 'Verwendung');
+      return R('certain', k === sc.loc.k ? T('Declaration') : T('Inside the function'), k === sc.loc.k ? T('Declaration') : T('Usage'));
     }
     default: {
-      if (rec) return R('possible', 'Deklaration', 'Deklaration');
-      return R('possible', 'Nicht aufgelöst – im Projekt gibt es keine Deklaration', isCall ? 'Aufruf' : 'Verwendung');
+      if (rec) return R('possible', T('Declaration'), T('Declaration'));
+      return R('possible', T('Unresolved – there is no declaration in the project'), isCall ? T('Call') : T('Usage'));
     }
   }
 }
@@ -642,60 +649,60 @@ function classifyMember(P, sym, text, file, k, rec, isCall) {
   const V = file.V, fam = sym.family, prev = k - 1;
   if (rec) {
     if ((rec.kind === 'function' || rec.kind === 'variable') && rec.owner && fam.has(rec.owner)) {
-      if (rec.kind === 'variable') return R('certain', 'Deklaration in ' + rec.owner, 'Deklaration');
-      const role = rec.isDef && !rec.inClass ? 'Definition' : (rec.owner !== sym.root ? 'Override' : 'Deklaration');
+      if (rec.kind === 'variable') return R('certain', (T('Declaration in') + ' ') + rec.owner, T('Declaration'));
+      const role = rec.isDef && !rec.inClass ? T('Definition') : (rec.owner !== sym.root ? T('Override') : T('Declaration'));
       return R('certain', role + ' in ' + rec.owner, role);
     }
-    if (rec.kind === 'param') return R('excluded', 'Parameter gleichen Namens');
-    return R('excluded', 'Gleichnamiges Mitglied von ' + (rec.owner || 'einem anderen Bereich'));
+    if (rec.kind === 'param') return R('excluded', T('Parameter with the same name'));
+    return R('excluded', (T('Member with the same name in') + ' ') + (rec.owner || T('another scope')));
   }
-  let role = isCall ? 'Aufruf' : 'Zugriff';
+  let role = isCall ? T('Call') : T('Access');
   const ctx = ctxOf(file, k);
   if (V.isP(prev, '::')) {
     let q = prev - 1;
     if (V.isP(q, '>')) { const m = V.matchAngleBack(q); q = m > 0 ? m - 1 : -1; }
-    if (!V.isId(q)) return R('possible', 'Qualifizierung nicht erkannt', role);
+    if (!V.isId(q)) return R('possible', T('Qualification not recognised'), role);
     const Q = V.tx(q);
-    if (V.isP(q - 1, '&')) role = 'Bindung';
-    if (Q === 'Super' || Q === 'ThisClass') return ctx.cls && fam.has(ctx.cls) ? R('certain', Q + ' innerhalb von ' + ctx.cls, role) : R('excluded', Q + ' bezieht sich auf eine andere Klasse');
-    if (fam.has(Q)) return R('certain', 'Qualifiziert mit ' + Q, role);
-    return R('excluded', 'Gehört zu ' + Q);
+    if (V.isP(q - 1, '&')) role = T('Binding');
+    if (Q === 'Super' || Q === 'ThisClass') return ctx.cls && fam.has(ctx.cls) ? R('certain', Q + (' ' + T('inside') + ' ') + ctx.cls, role) : R('excluded', Q + (' ' + T('refers to a different class')));
+    if (fam.has(Q)) return R('certain', (T('Qualified with') + ' ') + Q, role);
+    return R('excluded', (T('Belongs to') + ' ') + Q);
   }
   if (V.isP(prev, '.') || V.isP(prev, '->')) {
     const r = receiverType(P, file, prev, ctx);
-    if (r && r.cls) return fam.has(r.cls) ? R('certain', 'Objekt hat den Typ ' + r.cls, role) : R('excluded', 'Objekt hat den Typ ' + r.cls);
-    if (r && r.engine) return R('excluded', 'Objekt hat den Typ ' + r.engine);
+    if (r && r.cls) return fam.has(r.cls) ? R('certain', (T('Object has type') + ' ') + r.cls, role) : R('excluded', (T('Object has type') + ' ') + r.cls);
+    if (r && r.engine) return R('excluded', (T('Object has type') + ' ') + r.engine);
     const u = uniqueness(P, sym, text); u.role = role; return u;
   }
   const um = inUMacro(file, k);
   if (um) {
-    if (um.cls && fam.has(um.cls) && um.key && SPEC_REF_KEYS.has(um.key)) return R('certain', 'Verweis im Spezifizierer ' + um.key, 'Spezifizierer');
-    return R('excluded', 'Text in einem U-Makro');
+    if (um.cls && fam.has(um.cls) && um.key && SPEC_REF_KEYS.has(um.key)) return R('certain', (T('Reference in specifier') + ' ') + um.key, T('Specifier'));
+    return R('excluded', T('Text inside a U-macro'));
   }
   if (V.isP(prev, ',') && V.isId(prev - 1) && V.isP(prev - 2, '(') && V.isId(prev - 3) && MEMBER_MACROS.has(V.tx(prev - 3))) {
     let C = V.tx(prev - 1); if (C === 'ThisClass') C = ctx.cls;
-    if (C && fam.has(C)) return R('certain', 'Makro ' + V.tx(prev - 3) + ' mit Klasse ' + C, 'Makro');
-    return R('excluded', 'Makro bezieht sich auf ' + C);
+    if (C && fam.has(C)) return R('certain', (T('Macro') + ' ') + V.tx(prev - 3) + (' ' + T('with class') + ' ') + C, T('Macro'));
+    return R('excluded', (T('Macro refers to') + ' ') + C);
   }
   if ((!ctx.fn || k < ctx.fn.paramsOpen) && ctx.cls && fam.has(ctx.cls)) {
-    // Auf Klassenebene (nicht in einem Funktionsrumpf): Argument eines Makros wie SLATE_ARGUMENT(int32, Columns)?
+    // At class level (not inside a function body): argument of a macro such as SLATE_ARGUMENT(int32, Columns)?
     const mac = macroCallAround(V, k);
-    if (mac) return R('possible', 'Argument des Makros ' + mac + ' – das Makro erzeugt daraus möglicherweise eigene Namen', 'Makro');
+    if (mac) return R('possible', (T('Argument of macro') + ' ') + mac + (' ' + T('– the macro may build its own names from it')), T('Macro'));
   }
   if (ctx.fn) {
     const loc = findLocal(file, ctx.fn, text, k);
-    if (loc) return R('excluded', loc.isParam ? 'Hier ist der Parameter gleichen Namens gemeint' : 'Hier ist die lokale Variable gleichen Namens gemeint');
+    if (loc) return R('excluded', loc.isParam ? T('Here the parameter with the same name is meant') : T('Here the local variable with the same name is meant'));
     const cc = ctx.fn.owner;
-    if (!cc) return R('excluded', 'Freie Funktion ohne Klassenbezug');
-    if (fam.has(cc)) return R('certain', 'Innerhalb von ' + cc, role);
-    if (P.classes.has(cc)) return R('excluded', 'Innerhalb von ' + cc + ' (andere Klasse)');
-    return R('possible', 'Innerhalb von ' + cc + ' (Klasse nicht im Ordner gefunden)', role);
+    if (!cc) return R('excluded', T('Free function without class context'));
+    if (fam.has(cc)) return R('certain', (T('Inside') + ' ') + cc, role);
+    if (P.classes.has(cc)) return R('excluded', (T('Inside') + ' ') + cc + (' ' + T('(different class)')));
+    return R('possible', (T('Inside') + ' ') + cc + (' ' + T('(class not found in the folder)')), role);
   }
-  if (ctx.cls) return fam.has(ctx.cls) ? R('certain', 'Innerhalb von ' + ctx.cls, role) : R('excluded', 'Innerhalb von ' + ctx.cls + ' (andere Klasse)');
-  return R('possible', 'Außerhalb einer Klasse', role);
+  if (ctx.cls) return fam.has(ctx.cls) ? R('certain', (T('Inside') + ' ') + ctx.cls, role) : R('excluded', (T('Inside') + ' ') + ctx.cls + (' ' + T('(different class)')));
+  return R('possible', T('Outside of a class'), role);
 }
 
-// Steht das Token als Argument in einem Makro-Aufruf (GROSSBUCHSTABEN(...))? Liefert den Makronamen.
+// Is the token an argument of a macro call (UPPER_CASE(...))? Returns the macro name.
 function macroCallAround(V, k) {
   let depth = 0;
   for (let j = k - 1; j >= 0 && k - j < 60; j--) {
@@ -709,7 +716,7 @@ function macroCallAround(V, k) {
   return null;
 }
 
-// ---------------------------------------------------------------- Suche
+// ---------------------------------------------------------------- search
 
 function eachWord(text, word, cb) {
   const len = word.length;
@@ -729,7 +736,7 @@ function lineInfo(file, start) {
   return { line: line + 1, col: start - ls, lineText: tok.text.slice(ls, le) };
 }
 
-function stringContext(file, i) { // Aufruf, in dem das String-Token steht (für Reflection-APIs per Name)
+function stringContext(file, i) { // the call the string token is an argument of (for reflection-by-name APIs)
   const V = file.V; let k = V.pos[i];
   if (k < 0) return null;
   for (let step = 0; step < 4; step++) {
@@ -751,6 +758,7 @@ function stringContext(file, i) { // Aufruf, in dem das String-Token steht (für
 function analyze(P, sym, opts) {
   opts = opts || {};
   if (sym.kind === 'value') return require('./values').analyzeValue(P, sym);
+  if (sym.kind === 'file') return require('./files').analyzeFile(P, sym);
   const occs = [];
   const files = sym.scope ? [sym.scope.file] : (sym.fileLocal ? [sym.fileLocal] : P.files);
   const reflected = !!sym.macro;
@@ -769,7 +777,7 @@ function analyze(P, sym, opts) {
       if (text.indexOf(word) < 0) continue;
       eachWord(text, word, (idx) => {
         const i = tokenAt(tok, idx);
-        if (i >= 0 && tok.types[i] === T.ID) {
+        if (i >= 0 && tok.types[i] === TK.ID) {
           if (tok.starts[i] !== idx || tok.ends[i] !== idx + word.length) return;
           const r = classify(P, sym, variant, file, i);
           if (r) push(file, idx, idx + word.length, 'code', r, variant);
@@ -778,7 +786,7 @@ function analyze(P, sym, opts) {
         if (variant.derived || sym.kind === 'local' || sym.kind === 'param') {
           if (!(sym.scope && i < 0)) return;
         }
-        if (i >= 0 && (tok.types[i] === T.STR || tok.types[i] === T.CHR)) {
+        if (i >= 0 && (tok.types[i] === TK.STR || tok.types[i] === TK.CHR)) {
           if (tok.flags[i] & F_INCLUDE) return;
           const s = tok.starts[i], e = tok.ends[i];
           const inner = text.slice(s, e).replace(/^[A-Za-z0-9]*"/, '').replace(/"$/, '');
@@ -789,12 +797,12 @@ function analyze(P, sym, opts) {
           if (um) {
             const own = sym.family ? (um.cls && sym.family.has(um.cls)) : true;
             if (!own) return;
-            if (['category', 'displayname', 'tooltip', 'keywords', 'shorttooltip', 'compacttitle'].includes(um.key)) return; // reine Anzeigetexte
-            r = R('likely', 'Text in ' + um.name + (um.key ? ' (' + um.key + ')' : ''), 'Spezifizierer'); r.checked = true;
+            if (['category', 'displayname', 'tooltip', 'keywords', 'shorttooltip', 'compacttitle'].includes(um.key)) return; // display-only texts
+            r = R('likely', (T('Text in') + ' ') + um.name + (um.key ? ' (' + um.key + ')' : ''), T('Specifier')); r.checked = true;
           } else if (exact) {
             const api = stringContext(file, i);
-            if (api && BY_NAME_APIS.has(api)) { r = R('likely', 'Name als Text in ' + api + '(…) – Zugriff per Reflection', 'Text'); r.checked = reflected; }
-            else if (reflected) r = R('possible', 'Text mit genau diesem Namen (z. B. FName-Zugriff, Eingabe-Bindung)', 'Text');
+            if (api && BY_NAME_APIS.has(api)) { r = R('likely', (T('Name as text in') + ' ') + api + T('(…) – accessed via reflection'), T('Text')); r.checked = reflected; }
+            else if (reflected) r = R('possible', T('Text with exactly this name (e.g. FName lookup, input binding)'), T('Text'));
             else return;
           } else return;
           push(file, idx, idx + word.length, 'string', r, variant);
@@ -806,12 +814,12 @@ function analyze(P, sym, opts) {
             const fn = sym.scope.fn, V = file.V;
             if (idx < V.start(fn.spanS) || idx > V.end(fn.spanE)) return;
           }
-          push(file, idx, idx + word.length, 'comment', R('possible', 'Erwähnung in einem Kommentar', 'Kommentar'), variant);
+          push(file, idx, idx + word.length, 'comment', R('possible', T('Mentioned in a comment'), T('Comment')), variant);
         }
       });
     }
   }
-  // Parameter: gleichnamige Parameter in Deklaration/Definition derselben Funktion mitnehmen
+  // Parameters: include same-named parameters in the declaration/definition of the same function
   if (sym.kind === 'param') {
     const { fn, loc } = sym.scope;
     for (const other of linkedFunctions(P, fn)) {
@@ -822,13 +830,13 @@ function analyze(P, sym, opts) {
       const tmp = Object.assign({}, sym, { scope: { file: of, fn: other, loc: pl } });
       eachWord(of.tok.text, sym.name, (idx) => {
         const i = tokenAt(of.tok, idx);
-        if (i < 0 || of.tok.types[i] !== T.ID || of.tok.starts[i] !== idx) return;
+        if (i < 0 || of.tok.types[i] !== TK.ID || of.tok.starts[i] !== idx) return;
         const r = classify(P, tmp, sym.variants[0], of, i);
-        if (r) push(of, idx, idx + sym.name.length, 'code', R('certain', (other.isDef ? 'Definition' : 'Deklaration') + ' derselben Funktion', r.role), sym.variants[0]);
+        if (r) push(of, idx, idx + sym.name.length, 'code', R('certain', (other.isDef ? T('Definition') : T('Declaration')) + (' ' + T('of the same function')), r.role), sym.variants[0]);
       });
     }
   }
-  // Pfad-Texte der Form "/Script/Modul.Name" bei Typen
+  // Path texts of the form "/Script/Module.Name" for types
   if (['class', 'struct', 'interface', 'enum'].includes(sym.kind)) {
     const bare = sym.kind === 'enum' ? sym.name : stripPrefix(sym.name);
     for (const file of files) {
@@ -836,10 +844,10 @@ function analyze(P, sym, opts) {
       if (tok.text.indexOf('/Script/') < 0) continue;
       eachWord(tok.text, bare, (idx) => {
         const i = tokenAt(tok, idx);
-        if (i < 0 || tok.types[i] !== T.STR || tok.text.charCodeAt(idx - 1) !== 46) return;
+        if (i < 0 || tok.types[i] !== TK.STR || tok.text.charCodeAt(idx - 1) !== 46) return;
         const s = tok.text.slice(tok.starts[i], idx);
         if (!/\/Script\/[A-Za-z0-9_]+\.$/.test(s)) return;
-        const r = R('likely', 'Klassenpfad als Text (/Script/…)', 'Text'); r.checked = true;
+        const r = R('likely', T('Class path as text (/Script/…)'), T('Text')); r.checked = true;
         push(file, idx, idx + bare.length, 'string', r, { text: bare, make: (n) => (sym.kind === 'enum' ? n : stripPrefix(n)) });
       });
     }
@@ -850,7 +858,7 @@ function analyze(P, sym, opts) {
   return uniq;
 }
 
-// Deklaration und Definition(en) derselben Funktion (inkl. _Implementation/_Validate)
+// Declaration and definition(s) of the same function (incl. _Implementation/_Validate)
 function linkedFunctions(P, fn) {
   const out = [];
   if (!fn.owner) {
@@ -863,7 +871,7 @@ function linkedFunctions(P, fn) {
   return out;
 }
 
-// Vorschlag: Dateien mit der Klasse umbenennen (MyActor.h/.cpp + #include-Zeilen)
+// Suggestion: rename the files together with the class (MyActor.h/.cpp + #include lines)
 function fileRenameInfo(P, sym) {
   if (!['class', 'struct', 'interface'].includes(sym.kind)) return null;
   const decl = sym.decls.find((d) => d.kind === 'class' || d.kind === 'struct');
@@ -881,7 +889,7 @@ function fileRenameInfo(P, sym) {
       const start = inc.end - bn.length;
       const li = lineInfo(f, start);
       includes.push({ id: f.id + ':' + start, fileId: f.id, rel: f.rel, start, end: start + m[1].length, line: li.line, col: li.col, lineText: li.lineText,
-        category: 'include', level: 'certain', reason: '#include der umbenannten Datei', role: 'Include', checked: true });
+        category: 'include', level: 'certain', reason: T('#include of the renamed file'), role: T('Include'), checked: true });
     }
   }
   return { base, files: files.map((f) => ({ fileId: f.id, rel: f.rel, ext: path.extname(f.name) })), includes };

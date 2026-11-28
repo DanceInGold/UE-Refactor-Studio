@@ -1,6 +1,6 @@
 'use strict';
-// End-to-End-Tests der Engine am Beispielprojekt. Start: npm test
-// Arbeitet auf einer Kopie im Temp-Ordner – das Beispielprojekt selbst bleibt unverändert.
+// End-to-end tests of the engine on the sample project. Run with: npm test
+// Works on a copy in the temp folder – the sample project itself stays untouched.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -35,27 +35,27 @@ async function pick(env, sum, relEnd, needle, word) {
   const f = sum.files.find((x) => x.rel.endsWith(relEnd));
   const file = await env.api.getFile({ fileId: f.id });
   const at = file.text.indexOf(needle);
-  assert.ok(at >= 0, 'Suchtext nicht gefunden: ' + needle);
+  assert.ok(at >= 0, 'Search text not found: ' + needle);
   return env.api.symbolAt({ fileId: f.id, offset: at + (word ? needle.indexOf(word) : 0) });
 }
 const lv = (a, level, cat) => a.occurrences.filter((o) => o.level === level && o.category === (cat || 'code'));
 const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
 
 (async () => {
-  console.log('UE Refactor Studio – Engine-Tests');
+  console.log('UE Refactor Studio – engine tests');
 
-  await test('Ordner einlesen: Dateien, Projektwurzel, Modul', async () => {
+  await test('Scan folder: files, project root, module', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
     assert.strictEqual(s.files.length, 14);
     assert.strictEqual(s.name, 'DemoProject');
     assert.deepStrictEqual(s.modules, ['DemoProject']);
     assert.strictEqual(s.contentDirs.length, 1);
     assert.ok(s.backupDir.includes(path.join('Saved', 'UERefactorStudio')));
-    assert.ok(!s.backupDir.startsWith(env.src), 'Backups dürfen nicht im Source-Ordner liegen');
+    assert.ok(!s.backupDir.startsWith(env.src), 'backups must not live inside the Source folder');
     assert.ok(s.symbols.some((x) => x.name === 'Health' && x.owner === 'UHealthComponent'));
   });
 
-  await test('Variable: gleichnamiges Mitglied einer anderen Klasse wird nicht angefasst', async () => {
+  await test('Variable: a same-named member of another class is left alone', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
     const a = await pick(env, s, 'HealthComponent.h', 'float Health = 100', 'Health');
     assert.strictEqual(a.symbol.id, 'm:UHealthComponent::Health');
@@ -63,12 +63,12 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.strictEqual(inFile(lv(a, 'certain'), 'HealthComponent.cpp').length, 16);
     assert.strictEqual(inFile(lv(a, 'certain'), 'DemoTurret.cpp').length, 1, 'Enemy->HealthComp->Health');
     assert.strictEqual(inFile(lv(a, 'excluded'), 'DemoTurret.cpp').length, 3, 'ADemoTurret::Health');
-    assert.strictEqual(inFile(lv(a, 'possible'), 'DemoGameMode.cpp').length, 1, 'unbekannter Empfänger');
+    assert.strictEqual(inFile(lv(a, 'possible'), 'DemoGameMode.cpp').length, 1, 'unknown receiver');
     assert.strictEqual(lv(a, 'possible', 'comment').length, 1);
     assert.ok(!a.occurrences.some((o) => o.category === 'string' && /Category/.test(o.lineText) && o.checked), 'Category-Texte bleiben unangetastet');
   });
 
-  await test('Struct-Mitglied: Parameter und Lambda-Parameter gleichen Namens ausgeschlossen', async () => {
+  await test('Struct member: parameters and lambda parameters with the same name are excluded', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
     const a = await pick(env, s, 'DemoTypes.h', 'float Amount', 'Amount');
     assert.strictEqual(lv(a, 'certain').length, 6);
@@ -76,7 +76,7 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.ok(lv(a, 'excluded').length >= 9);
   });
 
-  await test('Virtuelle Funktion: Override, Super::-Aufruf und Aufruf über Basiszeiger', async () => {
+  await test('Virtual function: override, Super:: call and call through a base pointer', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
     const a = await pick(env, s, 'DemoEnemy.cpp', 'Super::CalculateDamage', 'CalculateDamage');
     assert.strictEqual(a.symbol.id, 'm:ADemoCharacter::CalculateDamage');
@@ -85,23 +85,23 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.strictEqual(a.symbol.block, null);
   });
 
-  await test('Engine-Override (BeginPlay) ist gesperrt', async () => {
+  await test('Engine override (BeginPlay) is blocked', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
     const a = await pick(env, s, 'DemoCharacter.cpp', 'ADemoCharacter::BeginPlay', 'BeginPlay');
-    assert.ok(a.symbol.block && /überschreibt/.test(a.symbol.block));
+    assert.ok(a.symbol.block && /overrides a function/.test(a.symbol.block));
     const v = await env.api.validate({ symbolId: a.symbol.id, newName: 'StartPlay' });
     assert.strictEqual(v.ok, false);
     await assert.rejects(() => env.api.apply({ symbolId: a.symbol.id, newName: 'StartPlay' }));
   });
 
-  await test('Engine-Symbol ohne Deklaration im Ordner ist gesperrt', async () => {
+  await test('Engine symbol without a declaration in the folder is blocked', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
     const a = await pick(env, s, 'DemoCharacter.cpp', 'AddMovementInput');
     assert.strictEqual(a.symbol.kind, 'unknown');
     assert.ok(a.symbol.block);
   });
 
-  await test('BlueprintNativeEvent im Interface: _Implementation und Execute_ gehören dazu', async () => {
+  await test('BlueprintNativeEvent in an interface: _Implementation and Execute_ belong to it', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
     const a = await pick(env, s, 'Interactable.h', 'void Interact(', 'Interact');
     const texts = lv(a, 'certain').map((o) => o.text).sort();
@@ -109,17 +109,17 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.strictEqual(a.exposure.level, 'blueprint');
   });
 
-  await test('Namensregeln: C++ und Unreal', async () => {
+  await test('Naming rules: C++ and Unreal', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
     const h = await pick(env, s, 'HealthComponent.h', 'float Health = 100', 'Health');
     const v = async (id, n) => env.api.validate({ symbolId: id, newName: n });
-    assert.strictEqual((await v(h.symbol.id, 'class')).ok, false, 'Schlüsselwort');
-    assert.strictEqual((await v(h.symbol.id, '2Health')).ok, false, 'Ziffer am Anfang');
-    assert.strictEqual((await v(h.symbol.id, 'Hit Points')).ok, false, 'Leerzeichen');
-    assert.strictEqual((await v(h.symbol.id, 'Lebenspünktchen')).ok, false, 'Umlaut');
-    assert.strictEqual((await v(h.symbol.id, 'MaxHealth')).ok, false, 'existiert bereits');
-    assert.strictEqual((await v(h.symbol.id, 'maxhealth')).ok, false, 'reflektierte Namen ohne Groß-/Kleinschreibung');
-    assert.strictEqual((await v(h.symbol.id, 'OldHealth')).ok, false, 'würde von lokaler Variable verdeckt');
+    assert.strictEqual((await v(h.symbol.id, 'class')).ok, false, 'keyword');
+    assert.strictEqual((await v(h.symbol.id, '2Health')).ok, false, 'leading digit');
+    assert.strictEqual((await v(h.symbol.id, 'Hit Points')).ok, false, 'space');
+    assert.strictEqual((await v(h.symbol.id, 'Lebenspünktchen')).ok, false, 'umlaut');
+    assert.strictEqual((await v(h.symbol.id, 'MaxHealth')).ok, false, 'already exists');
+    assert.strictEqual((await v(h.symbol.id, 'maxhealth')).ok, false, 'reflected names are case-insensitive');
+    assert.strictEqual((await v(h.symbol.id, 'OldHealth')).ok, false, 'would be hidden by a local variable');
     const ok = await v(h.symbol.id, 'HitPoints');
     assert.strictEqual(ok.ok, true);
     assert.strictEqual(ok.redirectLine, '+PropertyRedirects=(OldName="/Script/DemoProject.HealthComponent.Health",NewName="/Script/DemoProject.HealthComponent.HitPoints")');
@@ -127,20 +127,20 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     const b = await pick(env, s, 'HealthComponent.h', 'bCanRegenerate');
     assert.ok((await v(b.symbol.id, 'CanRegenerate')).messages.some((m) => m.level === 'warn' && /bool/.test(m.text)));
     const c = await pick(env, s, 'DemoCharacter.h', 'ADemoCharacter : public', 'ADemoCharacter');
-    assert.strictEqual((await v(c.symbol.id, 'DemoHero')).ok, false, 'Präfix A fehlt');
-    assert.strictEqual((await v(c.symbol.id, 'ADemoEnemy')).ok, false, 'Typ existiert');
+    assert.strictEqual((await v(c.symbol.id, 'DemoHero')).ok, false, 'prefix A missing');
+    assert.strictEqual((await v(c.symbol.id, 'ADemoEnemy')).ok, false, 'type exists');
     assert.strictEqual((await v(c.symbol.id, 'ADemoHero')).ok, true);
     const f = await pick(env, s, 'HealthComponent.h', 'void HandleDeath(', 'HandleDeath');
     assert.strictEqual((await v(f.symbol.id, 'Die_Implementation')).ok, false);
     const st = await pick(env, s, 'DemoTypes.h', 'FDamageInfo');
-    assert.strictEqual((await v(st.symbol.id, 'DamageData')).ok, false, 'Struct ohne F');
+    assert.strictEqual((await v(st.symbol.id, 'DamageData')).ok, false, 'struct without F');
     const loc = await pick(env, s, 'DemoCharacter.cpp', 'const float Damage = ', 'Damage');
-    assert.strictEqual((await v(loc.symbol.id, 'Info')).ok, false, 'lokale Variable existiert');
-    assert.strictEqual((await v(loc.symbol.id, 'AttackDamage')).ok, false, 'würde verwendetes Mitglied verdecken');
+    assert.strictEqual((await v(loc.symbol.id, 'Info')).ok, false, 'local variable exists');
+    assert.strictEqual((await v(loc.symbol.id, 'AttackDamage')).ok, false, 'would hide a member that is in use');
     assert.strictEqual((await v(loc.symbol.id, 'DealtDamage')).ok, true);
   });
 
-  await test('Umbenennen einer Variable: Dateien, Core Redirect, Backup, Wiederherstellen', async () => {
+  await test('Rename a variable: files, core redirect, backup, restore', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
     const before = { cpp: read(env.src, 'DemoProject/Private/HealthComponent.cpp'), turret: read(env.src, 'DemoProject/Private/DemoTurret.cpp'), ini: read(env.root, 'Config/DefaultEngine.ini') };
     const a = await pick(env, s, 'HealthComponent.h', 'float Health = 100', 'Health');
@@ -154,19 +154,19 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     const cpp = read(env.src, 'DemoProject/Private/HealthComponent.cpp');
     assert.ok(cpp.includes('DOREPLIFETIME(UHealthComponent, HitPoints);'));
     assert.ok(cpp.includes('HitPoints = FMath::Clamp(HitPoints - Info.Amount, 0.f, MaxHealth);'));
-    assert.ok(cpp.includes('const float OldHealth = HitPoints;'), 'OldHealth und MaxHealth bleiben');
-    assert.ok(cpp.includes('// Health darf nie unter 0 fallen'), 'Kommentar bleibt ohne Auswahl unverändert');
-    assert.ok(cpp.includes('TEXT("Health ist jetzt %f")'), 'Text bleibt unverändert');
-    assert.ok(cpp.includes('void UHealthComponent::OnRep_Health(float OldHealth)'), 'OnRep_Health ist ein eigenes Symbol');
+    assert.ok(cpp.includes('const float OldHealth = HitPoints;'), 'OldHealth and MaxHealth stay');
+    assert.ok(cpp.includes('// Health must never drop below 0'), 'comment stays unchanged unless selected');
+    assert.ok(cpp.includes('TEXT("Health is now %f")'), 'text stays unchanged');
+    assert.ok(cpp.includes('void UHealthComponent::OnRep_Health(float OldHealth)'), 'OnRep_Health is a symbol of its own');
     const turret = read(env.src, 'DemoProject/Private/DemoTurret.cpp');
     assert.ok(turret.includes('Enemy->HealthComp->HitPoints < 10.f'));
     assert.ok(turret.includes('Health -= Amount;'), 'ADemoTurret::Health bleibt');
     assert.ok(read(env.src, 'DemoProject/Public/DemoTurret.h').includes('float Health = 50.f;'));
-    assert.ok(read(env.src, 'DemoProject/Private/DemoGameMode.cpp').includes('GetUnknownThing()->Health'), 'unsichere Stelle bleibt ohne Auswahl');
+    assert.ok(read(env.src, 'DemoProject/Private/DemoGameMode.cpp').includes('GetUnknownThing()->Health'), 'uncertain place stays unless selected');
     const ini = read(env.root, 'Config/DefaultEngine.ini');
     assert.ok(ini.includes('[CoreRedirects]\n+PropertyRedirects=(OldName="/Script/DemoProject.HealthComponent.Health",NewName="/Script/DemoProject.HealthComponent.HitPoints")'));
-    assert.ok(ini.startsWith(before.ini.trimEnd()), 'bestehender Inhalt der ini bleibt erhalten');
-    // erneute Analyse sieht den neuen Namen
+    assert.ok(ini.startsWith(before.ini.trimEnd()), 'existing ini content is preserved');
+    // a fresh analysis sees the new name
     const a2 = await pick(env, r.summary, 'HealthComponent.h', 'float HitPoints = 100', 'HitPoints');
     assert.strictEqual(a2.symbol.id, 'm:UHealthComponent::HitPoints');
     assert.strictEqual(lv(a2, 'excluded').length, 0);
@@ -180,24 +180,24 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.strictEqual(read(env.src, 'DemoProject/Private/DemoTurret.cpp'), before.turret);
     assert.strictEqual(read(env.root, 'Config/DefaultEngine.ini'), before.ini);
     const list2 = await env.api.listBackups();
-    assert.strictEqual(list2.items.length, 2, 'Sicherheits-Backup vor dem Wiederherstellen');
+    assert.strictEqual(list2.items.length, 2, 'safety backup before restoring');
     assert.ok(list2.items.some((b) => b.kind === 'pre-restore'));
-    // Das Sicherheits-Backup macht das Wiederherstellen selbst rückgängig
+    // the safety backup makes the restore itself undoable
     await env.api.restoreBackup({ id: rs.safetyId });
     assert.ok(read(env.src, 'DemoProject/Private/HealthComponent.cpp').includes('HitPoints'));
   });
 
-  await test('Auswahl einzelner Fundstellen (Kommentar und unsichere Stelle dazunehmen)', async () => {
+  await test('Selecting individual occurrences (adding a comment and an uncertain place)', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
     const a = await pick(env, s, 'HealthComponent.h', 'float Health = 100', 'Health');
     const sel = a.occurrences.filter((o) => o.checked || o.category === 'comment' || (o.level === 'possible' && o.category === 'code')).map((o) => o.id);
     await env.api.apply({ symbolId: a.symbol.id, newName: 'HitPoints', selected: sel });
-    assert.ok(read(env.src, 'DemoProject/Private/HealthComponent.cpp').includes('// HitPoints darf nie unter 0 fallen'));
+    assert.ok(read(env.src, 'DemoProject/Private/HealthComponent.cpp').includes('// HitPoints must never drop below 0'));
     assert.ok(read(env.src, 'DemoProject/Private/DemoGameMode.cpp').includes('GetUnknownThing()->HitPoints'));
-    assert.ok(!read(env.root, 'Config/DefaultEngine.ini').includes('CoreRedirects'), 'ohne Option kein Redirect');
+    assert.ok(!read(env.root, 'Config/DefaultEngine.ini').includes('CoreRedirects'), 'no redirect without the option');
   });
 
-  await test('Klasse umbenennen: Dateien, #include, generated.h, Konstruktor, Redirect', async () => {
+  await test('Rename a class: files, #include, generated.h, constructor, redirect', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
     const a = await pick(env, s, 'DemoCharacter.h', 'ADemoCharacter : public', 'ADemoCharacter');
     assert.strictEqual(a.fileRename.base, 'DemoCharacter');
@@ -220,11 +220,11 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.strictEqual(r.summary.files.length, 14);
     await env.api.restoreBackup({ id: r.backupId });
     assert.ok(fs.existsSync(path.join(env.src, 'DemoProject/Public/DemoCharacter.h')));
-    assert.ok(!fs.existsSync(path.join(env.src, 'DemoProject/Public/DemoHero.h')), 'umbenannte Datei wird beim Wiederherstellen entfernt');
+    assert.ok(!fs.existsSync(path.join(env.src, 'DemoProject/Public/DemoHero.h')), 'renamed file is removed on restore');
     assert.ok(!fs.existsSync(path.join(env.src, 'DemoProject/Private/DemoHero.cpp')));
   });
 
-  await test('Interface-Paar U…/I… wird gemeinsam umbenannt', async () => {
+  await test('Interface pair U…/I… is renamed together', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
     const a = await pick(env, s, 'Interactable.h', 'IInteractable');
     assert.strictEqual(a.symbol.kind, 'interface');
@@ -236,12 +236,12 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.ok(read(env.root, 'Config/DefaultEngine.ini').includes('+ClassRedirects=(OldName="/Script/DemoProject.Interactable",NewName="/Script/DemoProject.Usable")'));
   });
 
-  await test('Enum-Wert, RPC und Reflection-Text', async () => {
+  await test('Enum value, RPC and reflection text', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
     const e = await pick(env, s, 'DemoTypes.h', 'Dead');
     await env.api.apply({ symbolId: e.symbol.id, newName: 'Defeated', addRedirect: true });
     assert.ok(read(env.src, 'DemoProject/Private/DemoCharacter.cpp').includes('case EDemoState::Defeated:'));
-    assert.ok(read(env.src, 'DemoProject/Private/DemoCharacter.cpp').includes('HealthComp->IsDead()'), 'IsDead bleibt');
+    assert.ok(read(env.src, 'DemoProject/Private/DemoCharacter.cpp').includes('HealthComp->IsDead()'), 'IsDead stays');
     assert.ok(read(env.root, 'Config/DefaultEngine.ini').includes('+EnumRedirects=(OldName="/Script/DemoProject.EDemoState",ValueChanges=(("Dead","Defeated")))'));
     const s2 = (await env.api.refresh()).summary || s;
     const rpc = await pick(env, s2, 'HealthComponent.cpp', 'ServerHeal_Validate');
@@ -257,7 +257,7 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.ok(read(env.src, 'DemoProject/Private/DemoGameMode.cpp').includes('FindFunctionByName(TEXT("Provoke"))'));
   });
 
-  await test('Parameter und lokale Variable bleiben in ihrer Funktion', async () => {
+  await test('Parameters and local variables stay inside their function', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
     const p = await pick(env, s, 'DemoCharacter.h', 'float BaseDamage', 'BaseDamage');
     assert.strictEqual(p.symbol.kind, 'param');
@@ -265,10 +265,10 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     await env.api.apply({ symbolId: p.symbol.id, newName: 'RawDamage' });
     assert.ok(read(env.src, 'DemoProject/Public/DemoCharacter.h').includes('CalculateDamage(float RawDamage, bool bCritical) const;'));
     assert.ok(read(env.src, 'DemoProject/Private/DemoCharacter.cpp').includes('DemoMath::ApplyArmor(RawDamage, 10.f)'));
-    assert.ok(read(env.src, 'DemoProject/Private/DemoEnemy.cpp').includes('ADemoEnemy::CalculateDamage(float BaseDamage'), 'Override behält eigene Parameternamen');
+    assert.ok(read(env.src, 'DemoProject/Private/DemoEnemy.cpp').includes('ADemoEnemy::CalculateDamage(float BaseDamage'), 'the override keeps its own parameter names');
   });
 
-  await test('Blueprint-Erkennung über Namenstabellen der Assets', async () => {
+  await test('Blueprint detection through the name tables of the assets', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
     const dmg = await pick(env, s, 'DemoCharacter.h', 'float AttackDamage', 'AttackDamage');
     let r = await env.api.assets({ symbolId: dmg.symbol.id });
@@ -279,11 +279,11 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     r = await env.api.assets({ symbolId: health.symbol.id });
     const byName = Object.fromEntries(r.scan.hits.map((h) => [h.name, h.level]));
     assert.strictEqual(byName['BP_DemoCharacter.uasset'], 'high');
-    assert.strictEqual(byName['Arena.umap'], 'medium', 'Health ohne HealthComponent, aber mit Modulbezug');
-    assert.strictEqual(byName['DT_Balance.uasset'], 'low', 'nur der Name');
+    assert.strictEqual(byName['Arena.umap'], 'medium', 'Health without HealthComponent, but with a module reference');
+    assert.strictEqual(byName['DT_Balance.uasset'], 'low', 'name only');
     const bar = await pick(env, s, 'DemoHUDWidget.h', 'HealthBar');
     r = await env.api.assets({ symbolId: bar.symbol.id });
-    assert.strictEqual(r.scan.hits[0].kind, 'Widget-Blueprint');
+    assert.strictEqual(r.scan.hits[0].kind, 'Widget Blueprint');
     assert.ok(bar.exposure.facts.some((f) => /BindWidget/.test(f.text)));
     const priv = await pick(env, s, 'HealthComponent.h', 'TimeSinceDamage');
     assert.strictEqual(priv.exposure.level, 'none');
@@ -299,37 +299,37 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.strictEqual(r.verdict.level, 'clear');
   });
 
-  await test('Geänderte Dateien auf der Platte werden vor dem Schreiben bemerkt', async () => {
+  await test('Files changed on disk are noticed before writing', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
     const a = await pick(env, s, 'HealthComponent.h', 'float MaxHealth', 'MaxHealth');
     const f = path.join(env.src, 'DemoProject/Private/HealthComponent.cpp');
     fs.writeFileSync(f, fs.readFileSync(f, 'utf8') + '\n// extern bearbeitet\n');
-    await assert.rejects(() => env.api.apply({ symbolId: a.symbol.id, newName: 'HealthLimit' }), /außerhalb geändert/);
+    await assert.rejects(() => env.api.apply({ symbolId: a.symbol.id, newName: 'HealthLimit' }), /changed outside/);
     const a2 = await env.api.analyze({ symbolId: a.symbol.id });
     await env.api.apply({ symbolId: a2.symbol.id, newName: 'HealthLimit' });
     assert.ok(fs.readFileSync(f, 'utf8').includes('// extern bearbeitet'));
     assert.ok(fs.readFileSync(f, 'utf8').includes('HitPoints') === false && fs.readFileSync(f, 'utf8').includes('HealthLimit'));
   });
 
-  await test('Kodierung und Zeilenenden bleiben erhalten (CRLF, UTF-8 mit BOM, Latin-1)', async () => {
+  await test('Encoding and line endings are preserved (CRLF, UTF-8 with BOM, Latin-1)', async () => {
     const env = fresh();
     const f1 = path.join(env.src, 'DemoProject/Private/HealthComponent.cpp');
     fs.writeFileSync(f1, Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(fs.readFileSync(f1, 'utf8').replace(/\n/g, '\r\n'), 'utf8')]));
     const f2 = path.join(env.src, 'DemoProject/Public/HealthComponent.h');
-    fs.writeFileSync(f2, Buffer.from(fs.readFileSync(f2, 'utf8').replace('Aktuelle Lebenspunkte.', 'Stärke über alles.'), 'latin1'));
+    fs.writeFileSync(f2, Buffer.from(fs.readFileSync(f2, 'utf8').replace('Current hit points.', 'Stärke über alles.'), 'latin1'));
     const s = await env.api.openProject({ root: env.src });
     const a = await pick(env, s, 'HealthComponent.h', 'float MaxHealth', 'MaxHealth');
     await env.api.apply({ symbolId: a.symbol.id, newName: 'HealthLimit' });
     const b1 = fs.readFileSync(f1);
     assert.deepStrictEqual(Array.from(b1.subarray(0, 3)), [0xEF, 0xBB, 0xBF]);
     assert.ok(b1.toString('utf8').includes('Health = HealthLimit;\r\n'));
-    assert.ok(!/[^\r]\n/.test(b1.toString('utf8')), 'kein einzelnes LF');
+    assert.ok(!/[^\r]\n/.test(b1.toString('utf8')), 'no lone LF');
     const b2 = fs.readFileSync(f2);
-    assert.ok(b2.includes(Buffer.from('Stärke über alles.', 'latin1')), 'Latin-1-Bytes unverändert');
+    assert.ok(b2.includes(Buffer.from('Stärke über alles.', 'latin1')), 'Latin-1 bytes unchanged');
     assert.ok(b2.toString('latin1').includes('float HealthLimit = 100.f;'));
   });
 
-  await test('Robustheit: Makros, Templates, Operatoren, #if/#else, Raw-Strings', async () => {
+  await test('Robustness: macros, templates, operators, #if/#else, raw strings', async () => {
     const env = fresh();
     fs.writeFileSync(path.join(env.src, 'DemoProject/Public/Tricky.h'), [
       '#pragma once',
@@ -375,18 +375,18 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     const sure = lv(a, 'certain').map((o) => o.line).sort((x, y) => x - y);
     assert.deepStrictEqual(sure, [15, 23, 26, 31, 31], 'FTricky::Count – nicht TDemoBuffer::Count, nicht FInner::Count, nicht der Raw-String');
     const ex = lv(a, 'excluded').map((o) => o.line).sort((x, y) => x - y);
-    assert.deepStrictEqual(ex, [7, 8, 8, 30, 31, 33], 'andere Count-Mitglieder ausgeschlossen');
-    assert.deepStrictEqual(lv(a, 'possible').map((o) => o.line), [33], 'Buf[0].Count: eigener operator[] ist ohne Compiler nicht auflösbar und wird als unsicher gemeldet');
+    assert.deepStrictEqual(ex, [7, 8, 8, 30, 31, 33], 'other Count members are excluded');
+    assert.deepStrictEqual(lv(a, 'possible').map((o) => o.line), [33], 'Buf[0].Count: a custom operator[] cannot be resolved without a compiler and is reported as uncertain');
     await env.api.apply({ symbolId: a.symbol.id, newName: 'Total' });
     const out = read(env.src, 'DemoProject/Public/Tricky.h');
     assert.ok(out.includes('FTricky() : Total(0), Name{TEXT("x")} { }'));
     assert.ok(out.includes('return A.Total * B.Total + A.Inner.Count;'));
-    assert.ok(out.includes('return Buf.Count + Buf[0].Count;'), 'unsichere Stelle bleibt ohne ausdrückliche Auswahl unverändert');
+    assert.ok(out.includes('return Buf.Count + Buf[0].Count;'), 'uncertain place stays unchanged unless explicitly selected');
     assert.ok(out.includes('TEXT(R"(Count } { "Count")")'));
     assert.ok(out.includes('\tint32 Count{0};'));
   });
 
-  await test('Schwierige Unreal-Konstrukte: Slate-Makros, PURE_VIRTUAL, Templates, TMap, Bitfelder', async () => {
+  await test('Hard Unreal constructs: Slate macros, PURE_VIRTUAL, templates, TMap, bitfields', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uers-stress-'));
     copyDir(path.join(__dirname, 'fixtures', 'Stress'), dir);
     const env = { api: createApi({ userDataDir: path.join(dir, 'ud') }) };
@@ -396,18 +396,18 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.deepStrictEqual(s.symbols.filter((x) => x.owner === 'FItemRow').map((x) => x.name).sort(), ['EditorNote', 'Icon', 'ItemId', 'NetSerialize', 'StackSize', 'bStackable', 'bUnique']);
     assert.ok(s.symbols.some((x) => x.kind === 'delegate' && x.name === 'FOnItemAdded') && s.symbols.some((x) => x.kind === 'delegate' && x.name === 'FCanUseItem'));
     const st = await pick(env, s, 'Stress.h', 'int32 StackSize = 1', 'StackSize');
-    assert.deepStrictEqual(inFile(lv(st, 'certain'), 'Stress.cpp').map((o) => o.line), [21, 23, 26, 36, 37, 58], 'TMap-Zugriffe, Zeiger aus Find(), Lambda-Parameter gleichen Namens');
-    assert.strictEqual(inFile(lv(st, 'excluded'), 'Stress.cpp').length, 2, 'Lambda-Parameter StackSize');
+    assert.deepStrictEqual(inFile(lv(st, 'certain'), 'Stress.cpp').map((o) => o.line), [21, 23, 26, 36, 37, 58], 'TMap access, pointer from Find(), lambda parameter with the same name');
+    assert.strictEqual(inFile(lv(st, 'excluded'), 'Stress.cpp').length, 2, 'lambda parameter StackSize');
     const oc = await pick(env, s, 'Stress.h', 'void OnChanged()', 'OnChanged');
-    assert.strictEqual(lv(oc, 'certain').length, 3, 'inklusive PURE_VIRTUAL(UInventory::OnChanged, )');
+    assert.strictEqual(lv(oc, 'certain').length, 3, 'including PURE_VIRTUAL(UInventory::OnChanged, )');
     const col = await pick(env, s, 'Stress.h', 'int32 Columns = 4', 'Columns');
-    assert.ok(col.occurrences.some((o) => o.level === 'possible' && /SLATE_ARGUMENT/.test(o.reason)), 'Makro-Argument wird nicht blind umbenannt');
+    assert.ok(col.occurrences.some((o) => o.level === 'possible' && /SLATE_ARGUMENT/.test(o.reason)), 'a macro argument is not renamed blindly');
     const ms = await pick(env, s, 'Stress.h', 'int32 MaxSlots;', 'MaxSlots');
     assert.deepStrictEqual(lv(ms, 'certain').map((o) => o.line), [89, 10, 18, 36, 68]);
     assert.ok(ms.exposure.facts.some((f) => /Config/.test(f.text)));
   });
 
-  await test('Werte: Category in allen Dateien ändern, einzelne Eigenschaften abwählen', async () => {
+  await test('Values: change a Category across all files, untick individual properties', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
     const before = read(env.src, 'DemoProject/Public/HealthComponent.h');
     const a = await pick(env, s, 'HealthComponent.h', 'Category = "Health"', 'Health');
@@ -419,16 +419,16 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.strictEqual(a.redirect, null);
     assert.strictEqual(a.assetCheck, false);
     const v = await env.api.validate({ symbolId: a.symbol.id, newName: 'Vitals|Core' });
-    assert.ok(v.ok && v.messages.some((m) => /Unterkategorie/.test(m.text)));
+    assert.ok(v.ok && v.messages.some((m) => /subcategory/.test(m.text)));
     assert.strictEqual((await env.api.validate({ symbolId: a.symbol.id, newName: 'Vi"tals' })).ok, false);
     assert.strictEqual((await env.api.validate({ symbolId: a.symbol.id, newName: 'Vitals\\' })).ok, false);
     const sel = a.occurrences.filter((o) => o.checked && !/RegenPerSecond|IsDead/.test(o.title)).map((o) => o.id);
     const r = await env.api.apply({ symbolId: a.symbol.id, newName: 'Vitals', selected: sel });
     assert.strictEqual(r.count, 7);
     const h = read(env.src, 'DemoProject/Public/HealthComponent.h');
-    assert.ok(h.includes('ReplicatedUsing = OnRep_Health, Category = "Vitals")\n\tfloat Health = 100.f;'), 'nur der Wert ändert sich, nicht die Variable Health');
+    assert.ok(h.includes('ReplicatedUsing = OnRep_Health, Category = "Vitals")\n\tfloat Health = 100.f;'), 'only the value changes, not the variable Health');
     assert.ok(h.includes('Category = "Vitals", meta = (ClampMin = "1.0"))\n\tfloat MaxHealth'));
-    assert.ok(h.includes('Category = "Health", meta = (EditCondition = "bCanRegenerate"))\n\tfloat RegenPerSecond'), 'abgewählte Eigenschaft bleibt in der alten Kategorie');
+    assert.ok(h.includes('Category = "Health", meta = (EditCondition = "bCanRegenerate"))\n\tfloat RegenPerSecond'), 'the unticked property stays in the old category');
     assert.ok(h.includes('UFUNCTION(BlueprintPure, Category = "Health")\n\tbool IsDead()'));
     assert.ok(!read(env.root, 'Config/DefaultEngine.ini').includes('CoreRedirects'));
     const a2 = await env.api.analyze({ symbolId: r.newSymbolId });
@@ -437,7 +437,7 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.strictEqual(read(env.src, 'DemoProject/Public/HealthComponent.h'), before);
   });
 
-  await test('Werte: Unterkategorien, Werte ohne Anführungszeichen, Texte im Code', async () => {
+  await test('Values: subcategories, unquoted values, texts in code', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uers-values-'));
     copyDir(path.join(__dirname, 'fixtures', 'Stress'), dir);
     const extra = path.join(dir, 'Source', 'Game', 'Public', 'Extra.h');
@@ -461,35 +461,35 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     let s = await env.api.openProject({ root: path.join(dir, 'Source') });
     const a = await pick(env, s, 'Stress.h', 'Category=Item', 'Item');
     assert.strictEqual(a.symbol.id, 'v:Category::Item');
-    assert.strictEqual(lv(a, 'certain').length, 4, 'vier Eigenschaften mit Category=Item');
-    assert.strictEqual(lv(a, 'likely').length, 1, 'Unterkategorie Item|Details');
-    assert.strictEqual(lv(a, 'possible').length, 6, 'andere Schreibweise, DisplayName und vier Texte im Code');
+    assert.strictEqual(lv(a, 'certain').length, 4, 'four properties with Category=Item');
+    assert.strictEqual(lv(a, 'likely').length, 1, 'subcategory Item|Details');
+    assert.strictEqual(lv(a, 'possible').length, 6, 'different case, DisplayName and four texts in code');
     const r = await env.api.apply({ symbolId: a.symbol.id, newName: 'Loot Table' });
     assert.strictEqual(r.count, 5);
     const h = fs.readFileSync(path.join(dir, 'Source', 'Game', 'Public', 'Stress.h'), 'utf8');
-    assert.ok(h.includes('Category="Loot Table")\n\tFName ItemId;'), 'Wert mit Leerzeichen bekommt Anführungszeichen');
+    assert.ok(h.includes('Category="Loot Table")\n\tFName ItemId;'), 'a value with a space gets quotes');
     assert.ok(h.includes('Category="Loot Table", meta=(ClampMin=0))'));
     let x = fs.readFileSync(extra, 'utf8');
     assert.ok(x.includes('Category = "Loot Table|Details"') && x.includes('Category = "item"') && x.includes('DisplayName = "Item"') && x.includes('Note(TEXT("Item"))'));
     s = (await env.api.refresh()).summary || s;
     const t = await pick(env, s, 'Extra.h', 'Note(TEXT("Item"))', 'Item');
     assert.strictEqual(t.symbol.valueKey, null);
-    assert.strictEqual(lv(t, 'certain').length, 2, 'beide Note(…)-Aufrufe');
-    assert.strictEqual(lv(t, 'possible').length, 3, 'Other(…) zweimal und DisplayName');
+    assert.strictEqual(lv(t, 'certain').length, 2, 'both Note(…) calls');
+    assert.strictEqual(lv(t, 'possible').length, 3, 'Other(…) twice and DisplayName');
     await env.api.apply({ symbolId: t.symbol.id, newName: 'Thing' });
     x = fs.readFileSync(extra, 'utf8');
     assert.ok(x.includes('Note(TEXT("Thing")); Note(TEXT("Thing")); Other(TEXT("Item"), L"Item");'));
     s = (await env.api.refresh()).summary || s;
     const n = await pick(env, s, 'Extra.h', 'ClampMax = 10', '10');
     assert.strictEqual(n.symbol.id, 'v:ClampMax::10');
-    assert.ok((await env.api.validate({ symbolId: n.symbol.id, newName: 'viel' })).messages.some((m) => /Zahl/.test(m.text)));
+    assert.ok((await env.api.validate({ symbolId: n.symbol.id, newName: 'viel' })).messages.some((m) => /expects a number/.test(m.text)));
     await env.api.apply({ symbolId: n.symbol.id, newName: '25' });
     const g = await pick(env, (await env.api.refresh()).summary || s, 'Extra.h', 'ClassGroup = (Loot)', 'Loot');
     assert.strictEqual(g.symbol.id, 'v:ClassGroup::Loot');
     assert.ok(fs.readFileSync(extra, 'utf8').includes('ClampMin = 0, ClampMax = 25'));
   });
 
-  await test('Blueprints über die Engine aktualisieren (mit Stellvertreter für den Editor)', async () => {
+  await test('Update Blueprints through the engine (with a stand-in for the editor)', async () => {
     const logs = [];
     const env = fresh({
       emit: (name, p) => { if (name === 'toollog') logs.push(p.line); },
@@ -503,13 +503,13 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.strictEqual(s.bp.pending, 0);
     const a = await pick(env, s, 'HealthComponent.h', 'float Health = 100', 'Health');
     const r = await env.api.apply({ symbolId: a.symbol.id, newName: 'HitPoints', addRedirect: true });
-    assert.strictEqual(r.assetHits, 2, 'BP_DemoCharacter (sehr sicher) und Arena.umap (vermutlich)');
+    assert.strictEqual(r.assetHits, 2, 'BP_DemoCharacter (almost certain) and Arena.umap (probable)');
     assert.strictEqual(r.summary.bp.pending, 1);
     let st = await env.api.bpStatus();
     assert.strictEqual(st.items.length, 1);
     assert.deepStrictEqual(st.items[0].assets.map((x) => x.name + ':' + x.open).sort(), ['Arena.umap:true', 'BP_DemoCharacter.uasset:true']);
     assert.strictEqual(st.items[0].redirectPresent, true);
-    await assert.rejects(() => env.api.setEngine({ root: path.join(env.dir, 'gibt-es-nicht') }), /keine Unreal Engine/);
+    await assert.rejects(() => env.api.setEngine({ root: path.join(env.dir, 'gibt-es-nicht') }), /does not contain an Unreal Engine/);
     const eng = path.join(env.dir, 'UE_5.4');
     fs.mkdirSync(path.join(eng, 'Engine', 'Binaries'), { recursive: true }); fs.mkdirSync(path.join(eng, 'Engine', 'Build'), { recursive: true });
     fs.writeFileSync(path.join(eng, 'Engine', 'Build', 'Build.version'), JSON.stringify({ MajorVersion: 5, MinorVersion: 4, PatchVersion: 1 }));
@@ -518,8 +518,8 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.strictEqual(st.target, 'DemoProjectEditor');
     const b = await env.api.bpRun({ step: 'build' });
     assert.ok(b.ok && logs.includes('Build ok') && logs.some((l) => /DemoProjectEditor/.test(l) && /-Project=/.test(l)));
-    await assert.rejects(() => env.api.bpRun({ step: 'resave', assets: ['../../etc/passwd'] }), /kein Asset/);
-    // Editor meldet einen Fehler: nichts gilt als erledigt
+    await assert.rejects(() => env.api.bpRun({ step: 'resave', assets: ['../../etc/passwd'] }), /No asset is selected/);
+    // the editor reports an error: nothing counts as done
     fs.writeFileSync(path.join(env.root, 'FAIL_RESAVE'), '');
     let run = await env.api.bpRun({ step: 'resave', assets: st.items[0].assets.map((x) => x.rel) });
     assert.strictEqual(run.ok, false);
@@ -528,13 +528,13 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     run = await env.api.bpRun({ step: 'resave', assets: st.items[0].assets.map((x) => x.rel) });
     assert.ok(run.ok, logs.join('\n'));
     assert.ok(logs.some((l) => l.includes('-Package=/Game/Blueprints/BP_DemoCharacter') && l.includes('-Package=/Game/Maps/Arena') && l.includes('-run=ResavePackages')));
-    assert.strictEqual(run.status.items[0].open, 0, 'der alte Name steht in keinem der Assets mehr');
+    assert.strictEqual(run.status.items[0].open, 0, 'the old name is gone from all assets');
     assert.ok(readNameTable(bpFile).names.includes('HitPoints') && !readNameTable(bpFile).names.includes('Health'));
     assert.ok((await env.api.listBackups()).items.some((x) => x.kind === 'assets'));
     st = await env.api.bpFinish({ id: st.items[0].id, removeRedirect: true });
     assert.strictEqual(st.items.length, 0);
-    assert.strictEqual(read(env.root, 'Config/DefaultEngine.ini').trimEnd(), iniBefore.trimEnd(), 'Redirect und leerer Abschnitt wieder entfernt');
-    // Umbenennung zurücknehmen: auch die neu gespeicherten Assets und der Redirect gehen auf den alten Stand
+    assert.strictEqual(read(env.root, 'Config/DefaultEngine.ini').trimEnd(), iniBefore.trimEnd(), 'redirect and empty section removed again');
+    // undo the rename: the resaved assets and the redirect go back to the old state as well
     const rs = await env.api.restoreBackup({ id: r.backupId });
     assert.strictEqual(rs.assets, 2);
     assert.ok(readNameTable(bpFile).names.includes('Health') && !readNameTable(bpFile).names.includes('HitPoints'));
@@ -543,29 +543,106 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.ok(read(env.src, 'DemoProject/Public/HealthComponent.h').includes('float Health = 100.f;'));
   });
 
-  await test('Jeder Bezeichner lässt sich ohne Fehler auswählen und analysieren', async () => {
+  await test('Rename files: partner files, #include lines and generated.h follow', async () => {
+    const env = fresh(); const s = await env.api.openProject({ root: env.src });
+    const hdr = s.files.find((f) => f.rel.endsWith('HealthComponent.h'));
+    const a = await env.api.symbolForFile({ fileId: hdr.id });
+    assert.strictEqual(a.symbol.kind, 'file');
+    assert.strictEqual(a.symbol.id, 'f:HealthComponent');
+    assert.strictEqual(a.symbol.block, null);
+    const files = a.occurrences.filter((o) => o.category === 'file');
+    assert.deepStrictEqual(files.map((o) => o.title).sort(), ['HealthComponent.cpp', 'HealthComponent.h']);
+    assert.strictEqual(lv(a, 'certain').length, 7, 'six #include "HealthComponent.h" plus the generated.h include');
+    assert.strictEqual(a.redirect, null);
+    const v = (n) => env.api.validate({ symbolId: a.symbol.id, newName: n });
+    assert.strictEqual((await v('Vitality.h')).ok, false, 'extension is not part of the name');
+    assert.strictEqual((await v('Vita lity')).ok, false, 'space');
+    assert.strictEqual((await v('DemoTurret')).ok, false, 'file exists');
+    assert.strictEqual((await v('con')).ok, false, 'reserved on Windows');
+    const ok = await v('VitalityComponent');
+    assert.ok(ok.ok && ok.messages.some((m) => /UHealthComponent/.test(m.text) && /keeps its name/.test(m.text)));
+    const pv = await env.api.preview({ symbolId: a.symbol.id, newName: 'VitalityComponent' });
+    assert.strictEqual(pv.fileRenames.length, 2);
+    assert.strictEqual(pv.count, 7);
+    const r = await env.api.apply({ symbolId: a.symbol.id, newName: 'VitalityComponent' });
+    assert.strictEqual(r.renamed, 2);
+    assert.strictEqual(r.newSymbolId, 'f:VitalityComponent');
+    assert.ok(!fs.existsSync(path.join(env.src, 'DemoProject/Public/HealthComponent.h')));
+    const h = read(env.src, 'DemoProject/Public/VitalityComponent.h');
+    assert.ok(h.includes('#include "VitalityComponent.generated.h"') && h.includes('class DEMOPROJECT_API UHealthComponent'), 'the class keeps its name');
+    assert.ok(read(env.src, 'DemoProject/Private/VitalityComponent.cpp').startsWith('#include "VitalityComponent.h"'));
+    assert.ok(read(env.src, 'DemoProject/Private/DemoCharacter.cpp').includes('#include "VitalityComponent.h"'));
+    assert.ok(!read(env.root, 'Config/DefaultEngine.ini').includes('CoreRedirects'));
+    assert.strictEqual(r.summary.bp.pending, 0);
+    // clicking an #include line selects the file as well
+    const viaInclude = await pick(env, r.summary, 'DemoTurret.cpp', '#include "DemoEnemy.h"', 'DemoEnemy');
+    assert.strictEqual(viaInclude.symbol.id, 'f:DemoEnemy');
+    // renaming only the .cpp: untick the header and its includes
+    const a2 = await env.api.analyze({ symbolId: 'f:DemoTurret' });
+    const onlyCpp = a2.occurrences.filter((o) => o.category === 'file' && o.title === 'DemoTurret.cpp').map((o) => o.id);
+    await env.api.apply({ symbolId: a2.symbol.id, newName: 'TurretImpl', selected: onlyCpp });
+    assert.ok(fs.existsSync(path.join(env.src, 'DemoProject/Private/TurretImpl.cpp')) && fs.existsSync(path.join(env.src, 'DemoProject/Public/DemoTurret.h')));
+    assert.ok(read(env.src, 'DemoProject/Private/TurretImpl.cpp').startsWith('#include "DemoTurret.h"'));
+    await env.api.restoreBackup({ id: r.backupId });
+    assert.ok(fs.existsSync(path.join(env.src, 'DemoProject/Public/HealthComponent.h')) && fs.existsSync(path.join(env.src, 'DemoProject/Private/DemoTurret.cpp')));
+    assert.ok(!fs.existsSync(path.join(env.src, 'DemoProject/Public/VitalityComponent.h')) && !fs.existsSync(path.join(env.src, 'DemoProject/Private/TurretImpl.cpp')));
+  });
+
+  await test('Languages: German dictionary is complete and switching the language translates results', async () => {
+    const de = require('../engine/locales/de.json');
+    // every text passed to T('…') in the sources needs a German entry (identical words excepted)
+    const same = new Set(['Definition', 'Override', 'Text', 'Text in', 'Include', 'Backup', 'Plugin', 'Blueprint:', 'Engine', 'Backups', 'Backups:']);
+    const missing = [];
+    const scan = (file) => {
+      const src = fs.readFileSync(file, 'utf8');
+      for (const m of src.matchAll(/\bT\('((?:[^'\\]|\\.)*)'/g)) {
+        const key = m[1].replace(/\\'/g, "'").replace(/\\\\/g, '\\').replace(/\\n/g, '\n');
+        if (de[key] === undefined && !same.has(key)) missing.push(path.basename(file) + ': ' + key);
+      }
+    };
+    const engineDir = path.join(__dirname, '..', 'engine');
+    for (const f of fs.readdirSync(engineDir)) if (f.endsWith('.js')) scan(path.join(engineDir, f));
+    scan(path.join(__dirname, '..', 'renderer', 'app.js')); scan(path.join(__dirname, '..', 'main.js'));
+    const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
+    for (const m of html.matchAll(/data-t(?:-title|-ph)?="([^"]*)"/g)) if (de[m[1]] === undefined && !same.has(m[1])) missing.push('index.html: ' + m[1]);
+    assert.deepStrictEqual(missing, [], 'texts without German translation');
+    const env = fresh(); const s = await env.api.openProject({ root: env.src });
+    assert.strictEqual((await env.api.getSettings()).lang, 'en');
+    let a = await pick(env, s, 'DemoCharacter.cpp', 'ADemoCharacter::BeginPlay', 'BeginPlay');
+    assert.ok(/overrides a function/.test(a.symbol.block) && a.symbol.kindLabel === 'Function');
+    assert.strictEqual((await env.api.setSettings({ lang: 'de' })).lang, 'de');
+    assert.strictEqual((await env.api.strings()).dict['Certain'], 'Sicher');
+    a = await env.api.analyze({ symbolId: a.symbol.id });
+    assert.ok(/überschreibt eine Funktion/.test(a.symbol.block) && a.symbol.kindLabel === 'Funktion');
+    assert.ok(a.occurrences.some((o) => o.role === 'Deklaration'));
+    const de2 = createApi({ userDataDir: path.join(env.dir, 'ud-de'), locale: 'de-DE' });
+    assert.strictEqual((await de2.getSettings()).lang, 'de', 'German system locale starts in German');
+    await env.api.setSettings({ lang: 'en' });
+  });
+
+  await test('Every identifier can be selected and analysed without errors', async () => {
     for (const root of [path.join(SAMPLE, 'Source'), path.join(__dirname, 'fixtures', 'Stress', 'Source')]) {
       const api = createApi({ userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'uers-fuzz-')) });
       const s = await api.openProject({ root });
       let n = 0;
       for (const f of s.files) {
         const file = await api.getFile({ fileId: f.id });
-        const re = /[A-Za-z_][A-Za-z0-9_]*|"|\b\d/g; let m; // Bezeichner, Textanfänge und Zahlen
+        const re = /[A-Za-z_][A-Za-z0-9_]*|"|\b\d/g; let m; // identifiers, string starts and numbers
         while ((m = re.exec(file.text))) {
           const a = await api.symbolAt({ fileId: f.id, offset: m.index });
           if (!a) continue;
           n++;
           assert.ok(a.symbol.id && Array.isArray(a.occurrences));
           if (!a.symbol.block) { const v = await api.validate({ symbolId: a.symbol.id, newName: 'ZzNeuerName' }); assert.ok(Array.isArray(v.messages)); }
-          if (a.symbol.isValue) assert.ok(a.occurrences.some((o) => o.level === 'certain'), 'der angeklickte Wert ist selbst eine Fundstelle: ' + a.symbol.id);
+          if (a.symbol.isValue) assert.ok(a.occurrences.some((o) => o.level === 'certain'), 'the clicked value is itself an occurrence: ' + a.symbol.id);
           const again = await api.analyze({ symbolId: a.symbol.id });
-          assert.ok(again && again.symbol.id === a.symbol.id, 'Symbol-ID ist stabil: ' + a.symbol.id);
+          assert.ok(again && again.symbol.id === a.symbol.id, 'symbol id is stable: ' + a.symbol.id);
         }
       }
-      assert.ok(n > 200, 'nur ' + n + ' Bezeichner geprüft');
+      assert.ok(n > 200, 'only ' + n + ' identifiers checked');
     }
   });
 
-  console.log('\n' + passed + ' bestanden, ' + failed.length + ' fehlgeschlagen');
+  console.log('\n' + passed + ' passed, ' + failed.length + ' failed');
   process.exit(failed.length ? 1 : 0);
 })();

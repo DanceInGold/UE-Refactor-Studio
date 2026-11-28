@@ -1,8 +1,8 @@
 {
   "name": "ue-refactor-studio",
   "productName": "UE Refactor Studio",
-  "version": "1.1.0",
-  "description": "Unreal-Engine-C++ projektweit umbenennen: Verwendungs-Vorschau, Blueprint-Erkennung, Core Redirects und Backups.",
+  "version": "1.2.0",
+  "description": "Rename symbols, files and specifier values across Unreal Engine C++ projects: usage preview, Blueprint detection, core redirects and backups.",
   "main": "main.js",
   "author": "UE Refactor Studio",
   "license": "MIT",
@@ -10,8 +10,9 @@
   "scripts": {
     "start": "electron .",
     "test": "node test/run-tests.js",
-    "dist:win": "electron-builder --win",
-    "dist:mac": "electron-builder --mac",
+    "smoke": "electron . --smoke-test",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never",
     "sample:assets": "node sample/make-demo-assets.js"
   },
   "devDependencies": {
@@ -21,20 +22,69 @@
   "build": {
     "appId": "studio.uerefactor.app",
     "productName": "UE Refactor Studio",
-    "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["main.js", "preload.js", "engine/**/*", "renderer/**/*", "package.json"],
-    "extraResources": [{ "from": "sample", "to": "sample", "filter": ["DemoProject/**/*"] }],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "engine/**/*",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "sample",
+        "to": "sample",
+        "filter": [
+          "DemoProject/**/*"
+        ]
+      }
+    ],
     "mac": {
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.png",
-      "identity": "-",
-      "target": [{ "target": "dmg", "arch": ["arm64", "x64"] }, { "target": "zip", "arch": ["arm64", "x64"] }]
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ]
     },
     "win": {
       "icon": "build/icon.png",
-      "target": [{ "target": "nsis", "arch": ["x64"] }, { "target": "portable", "arch": ["x64"] }]
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
     },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "shortcutName": "UE Refactor Studio" },
-    "portable": { "artifactName": "UE-Refactor-Studio-${version}-portable.exe" }
-  }
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "UE Refactor Studio"
+    },
+    "portable": {
+      "artifactName": "UE-Refactor-Studio-${version}-win-${arch}-portable.${ext}"
+    },
+    "artifactName": "UE-Refactor-Studio-${version}-${os}-${arch}.${ext}"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/DanceInGold/UE-Refactor-Studio.git"
+  },
+  "homepage": "https://github.com/DanceInGold/UE-Refactor-Studio"
 }

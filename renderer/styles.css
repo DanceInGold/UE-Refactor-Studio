@@ -1,6 +1,6 @@
-/* UE Refactor Studio – Oberfläche
-   Farbwelt: Blaupausen-Tinte. Sicherheitsstufen erscheinen als "Pins" wie an Blueprint-Knoten:
-   gefüllt = belegt (sicher / vermutlich), hohl = offen (möglich / nicht betroffen). */
+/* UE Refactor Studio – user interface
+   Colour world: blueprint ink. Confidence levels appear as "pins" like on Blueprint nodes:
+   filled = connected (certain / likely), hollow = open (possible / not affected). */
 :root {
   --ink: #12161f; --panel: #181d28; --raised: #1f2633; --hover: #252d3d; --line: #2a3242; --line-strong: #3b455b;
   --text: #e3e7f0; --muted: #98a2b7; --faint: #6a748c;
@@ -50,7 +50,7 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 #app { height: 100%; display: grid; grid-template-rows: 44px auto minmax(0, 1fr) 26px; grid-template-columns: minmax(0, 1fr); }
 #bar { grid-row: 1; } #progress { grid-row: 2; } #status { grid-row: 4; }
 
-/* ---------- Kopfleiste ---------- */
+/* ---------- header bar ---------- */
 #bar { display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); -webkit-app-region: drag; }
 #bar button { -webkit-app-region: no-drag; }
 body.mac #bar { padding-left: 84px; }
@@ -80,7 +80,7 @@ kbd { font: 11px var(--ui); padding: 1px 5px; border: 1px solid var(--line-stron
 .progress-fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--blue-soft); border-right: 2px solid var(--blue); transition: width .12s linear; }
 .progress-text { position: relative; padding: 0 12px; font-size: 12px; line-height: 20px; color: var(--muted); }
 
-/* ---------- Startseite ---------- */
+/* ---------- welcome page ---------- */
 #welcome { grid-row: 3; display: grid; place-items: center; padding: 32px; overflow: auto;
   background: linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 24px 24px, linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 24px 24px,
               linear-gradient(var(--grid-strong) 1px, transparent 1px) 0 0 / 120px 120px, linear-gradient(90deg, var(--grid-strong) 1px, transparent 1px) 0 0 / 120px 120px, var(--ink); }
@@ -110,7 +110,7 @@ kbd { font: 11px var(--ui); padding: 1px 5px; border: 1px solid var(--line-stron
 .legend div { display: flex; gap: 9px; align-items: baseline; color: var(--muted); font-size: 12.5px; }
 .legend b { color: var(--text); font-weight: 600; }
 
-/* ---------- Arbeitsfläche ---------- */
+/* ---------- workspace ---------- */
 #work { grid-row: 3; display: grid; grid-template-columns: var(--side-w, 264px) 5px minmax(320px, 1fr) 5px var(--insp-w, 430px); min-height: 0; }
 .splitter { cursor: col-resize; background: var(--line); background-clip: content-box; padding: 0 2px; }
 .splitter:hover, .splitter.drag { background: var(--blue); background-clip: content-box; }
@@ -128,6 +128,14 @@ kbd { font: 11px var(--ui); padding: 1px 5px; border: 1px solid var(--line-stron
 .row.active { background: var(--blue-soft); color: var(--text); box-shadow: inset 2px 0 0 var(--blue); }
 .row .nm { overflow: hidden; text-overflow: ellipsis; }
 .row.dir { color: var(--text); font-weight: 550; }
+.rowbtn { margin-left: auto; flex: none; display: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--faint); place-items: center; }
+.rowbtn svg { width: 13px; height: 13px; }
+.row:hover .rowbtn, .row.active .rowbtn { display: grid; }
+.rowbtn:hover { background: var(--line-strong); color: var(--text); }
+.ghost.lang { font-weight: 650; font-size: 11.5px; letter-spacing: .04em; padding: 0 8px; }
+#code-head .ghost.icon { height: 24px; color: var(--faint); margin-left: -4px; }
+#code-head .ghost.icon svg { width: 13px; height: 13px; }
+.k-file { --kind: #9aa6bd; }
 .row .chev { width: 10px; height: 10px; transition: transform .1s; color: var(--faint); }
 .row.open .chev { transform: rotate(90deg); }
 .ext { flex: none; width: 26px; font: 10px/14px var(--mono); text-align: center; border-radius: 3px; color: var(--faint); background: var(--off-soft); }
@@ -141,7 +149,7 @@ kbd { font: 11px var(--ui); padding: 1px 5px; border: 1px solid var(--line-stron
 .badge { min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--likely); color: #1a1405; font: 650 11px/17px var(--ui); text-align: center; }
 .empty { padding: 14px 12px; color: var(--faint); font-size: 12.5px; }
 
-/* ---------- Code ---------- */
+/* ---------- code view ---------- */
 #code { display: grid; grid-template-rows: 34px 1fr; min-width: 0; min-height: 0; background: var(--ink); }
 #code-head { display: flex; align-items: center; gap: 10px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--panel); min-width: 0; }
 #code-head b { font-weight: 600; white-space: nowrap; }
@@ -173,7 +181,7 @@ kbd { font: 11px var(--ui); padding: 1px 5px; border: 1px solid var(--line-stron
 #rail i.certain { background: var(--sure); } #rail i.likely { background: var(--likely); } #rail i.possible { background: var(--maybe); } #rail i.excluded { background: var(--off); opacity: .5; }
 #code-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--faint); text-align: center; padding: 24px; background: var(--ink); }
 
-/* ---------- Inspektor ---------- */
+/* ---------- inspector ---------- */
 #insp { display: grid; grid-template-rows: 1fr auto; min-height: 0; background: var(--panel); min-width: 0; }
 #insp-scroll { padding: 12px; display: flex; flex-direction: column; gap: 12px; }
 #insp-scroll > * { flex: none; }
@@ -182,7 +190,7 @@ kbd { font: 11px var(--ui); padding: 1px 5px; border: 1px solid var(--line-stron
 .pin.possible { --pc: var(--maybe); background: transparent; } .pin.excluded { --pc: var(--off); background: transparent; border-style: dotted; }
 .pin.bp { --pc: var(--blue); }
 
-/* Symbol als Knoten */
+/* the symbol as a node */
 .node { border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; background: var(--raised); }
 .node-head { display: flex; align-items: center; gap: 9px; padding: 9px 11px; background: linear-gradient(90deg, color-mix(in srgb, var(--kind) 34%, var(--raised)), color-mix(in srgb, var(--kind) 6%, var(--raised)) 85%); border-bottom: 1px solid var(--line); }
 .node-head .kdot { width: 18px; height: 18px; line-height: 18px; font-size: 11px; }
@@ -206,7 +214,7 @@ kbd { font: 11px var(--ui); padding: 1px 5px; border: 1px solid var(--line-stron
 .tally b { font-size: 19px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .tally span { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 
-/* Blueprint-Karte */
+/* Blueprint card */
 .bp { border: 1px solid color-mix(in srgb, var(--blue) 38%, var(--line)); border-radius: 10px; overflow: hidden;
   background: linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 16px 16px, linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 16px 16px, var(--raised); }
 .bp.none { border-color: var(--line); background: var(--raised); }
@@ -229,7 +237,7 @@ kbd { font: 11px var(--ui); padding: 1px 5px; border: 1px solid var(--line-stron
 .asset .kind { font-size: 11px; color: var(--faint); white-space: nowrap; }
 .asset small { grid-column: 2 / 4; color: var(--faint); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Fundstellen */
+/* occurrences */
 .sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .sec-head h3 { font-size: 13px; font-weight: 650; }
 .sec-head span { font-size: 12px; color: var(--faint); }
@@ -277,7 +285,7 @@ input[type="checkbox"]:disabled { opacity: .4; cursor: default; }
 .hero-empty .keys { margin-top: 18px; display: grid; gap: 8px; text-align: left; font-size: 12.5px; }
 .hero-empty .keys div { display: flex; gap: 9px; align-items: baseline; }
 
-/* Umbenennen-Leiste */
+/* rename dock */
 #dock { border-top: 1px solid var(--line); padding: 11px 12px 12px; background: var(--raised); display: flex; flex-direction: column; gap: 8px; }
 #dock:empty { display: none; }
 .dock-row { display: flex; gap: 8px; }
@@ -295,13 +303,13 @@ input[type="checkbox"]:disabled { opacity: .4; cursor: default; }
 .dock-label { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; color: var(--muted); }
 .dock-label b { color: var(--text); font-weight: 600; }
 
-/* ---------- Statuszeile ---------- */
+/* ---------- status bar ---------- */
 #status { display: flex; align-items: center; gap: 18px; padding: 0 12px; font-size: 11.5px; color: var(--faint); background: var(--panel); border-top: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
 #status .sp { flex: 1; }
 #status button { border: 0; background: transparent; color: inherit; padding: 0; overflow: hidden; text-overflow: ellipsis; }
 #status button:hover { color: var(--text); }
 
-/* ---------- Dialoge ---------- */
+/* ---------- dialogs ---------- */
 #overlay { position: fixed; inset: 0; background: rgba(6, 9, 16, .58); display: grid; place-items: center; padding: 34px; z-index: 20; }
 :root[data-theme="light"] #overlay { background: rgba(40, 50, 75, .32); }
 .modal { width: min(1040px, 100%); max-height: 100%; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; animation: pop .14s ease-out; }

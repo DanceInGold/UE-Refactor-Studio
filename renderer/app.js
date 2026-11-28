@@ -1,15 +1,23 @@
 'use strict';
-/* UE Refactor Studio – Oberfläche (ohne Framework, ohne Build-Schritt).
-   Spricht ausschließlich über window.api mit der Engine. */
+/* UE Refactor Studio – user interface (no framework, no build step).
+   Talks to the engine exclusively through window.api. */
 (() => {
   const api = window.api;
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const call = (m, a) => api.call(m, a || {});
   const LH = 20;
-  const KIND_LETTER = { class: 'C', struct: 'S', interface: 'I', enum: 'E', enumValue: 'e', function: 'f', freeFunction: 'f', variable: 'v', global: 'v', delegate: 'D', macro: '#', param: 'p', local: 'l', namespace: 'N', typedef: 'T', unknown: '?', value: '"' };
-  const LEVEL = { certain: 'Sicher', likely: 'Vermutlich', possible: 'Möglich', excluded: 'Nicht betroffen' };
-  const VERDICT = { certain: 'Sehr sicher', likely: 'Vermutlich', possible: 'Möglich', clear: 'Kein Fund', none: 'Kein Bezug', pending: 'Ungeprüft' };
+  // Translation: the English text is the key; the dictionary for the current language comes from the engine.
+  let DICT = {}, LANG = 'en';
+  const T = (s, ...a) => {
+    let t = DICT[s] !== undefined ? DICT[s] : s;
+    if (a.length) t = t.replace(/\{(\d+)\}/g, (m, i) => (a[+i] !== undefined ? a[+i] : m));
+    return t;
+  };
+  const locale = () => (LANG === 'de' ? 'de-DE' : 'en-GB');
+  const KIND_LETTER = { class: 'C', struct: 'S', interface: 'I', enum: 'E', enumValue: 'e', function: 'f', freeFunction: 'f', variable: 'v', global: 'v', delegate: 'D', macro: '#', param: 'p', local: 'l', namespace: 'N', typedef: 'T', unknown: '?', value: '"', file: 'F' };
+  const LEVEL = { certain: 'Certain', likely: 'Likely', possible: 'Possible', excluded: 'Not affected' };
+  const VERDICT = { certain: 'Almost certain', likely: 'Likely', possible: 'Possible', clear: 'Not found', none: 'None', pending: 'Unchecked' };
   const I = {
     chev: '<svg class="chev" viewBox="0 0 10 10"><path d="M3.5 2 7 5 3.5 8"/></svg>',
     warn: '<svg viewBox="0 0 16 16"><path d="M8 2.2 14.3 13H1.7z"/><path d="M8 6.5v3.2M8 11.4v.1"/></svg>',
@@ -18,6 +26,7 @@
     ok: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M5.3 8.2 7.2 10l3.5-3.9"/></svg>',
     x: '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
     folder: '<svg viewBox="0 0 16 16"><path d="M1.8 4.2h4.3l1.4 1.6h6.7v6.9H1.8z"/></svg>',
+    pen: '<svg viewBox="0 0 16 16"><path d="M10.6 2.6l2.8 2.8-7.6 7.6-3.3.5.5-3.3z"/><path d="M9.3 3.9l2.8 2.8"/></svg>',
   };
 
   const S = {
@@ -27,7 +36,7 @@
     opts: { renameFiles: true, addRedirect: true, redirectTouched: false }, curOcc: null, lastBackup: null, busy: false, settings: {},
   };
 
-  // ------------------------------------------------------------ Helfer
+  // ------------------------------------------------------------ helpers
   function toast(text, kind, ms) {
     const el = document.createElement('div');
     el.className = 'toast ' + (kind || '');
@@ -40,14 +49,16 @@
   const baseName = (rel) => rel.split('/').pop();
   const dirName = (rel) => rel.split('/').slice(0, -1).join('/');
   const fmtBytes = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
-  const fmtTime = (iso) => new Date(iso).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const fmtTime = (iso) => new Date(iso).toLocaleString(locale(), { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
   function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
-  // ------------------------------------------------------------ Start
+  // ------------------------------------------------------------ start-up
   async function init() {
     document.body.classList.add(api.platform === 'darwin' ? 'mac' : api.platform === 'win32' ? 'win' : 'linux');
-    if (api.platform === 'darwin') $('#kbd-search').textContent = '⌘ P';
+    $('#kbd-search').textContent = api.platform === 'darwin' ? '⌘ P' : 'Ctrl P';
     try { S.settings = await call('getSettings'); } catch (e) { S.settings = {}; }
+    await loadStrings(); applyStatic();
+    $('#btn-lang').onclick = switchLang;
     setTheme(S.settings.theme || 'dark', true);
     if (S.settings.sideW) document.documentElement.style.setProperty('--side-w', S.settings.sideW + 'px');
     if (S.settings.inspW) document.documentElement.style.setProperty('--insp-w', S.settings.inspW + 'px');
@@ -80,6 +91,35 @@
     if (api.initialRoot) openFolder(api.initialRoot);
   }
 
+  async function loadStrings() {
+    try { const r = await call('strings'); DICT = r.dict || {}; LANG = r.lang || 'en'; } catch (e) { DICT = {}; LANG = 'en'; }
+    document.documentElement.lang = LANG;
+  }
+
+  // Static texts in index.html carry their English text in data-t / data-t-title / data-t-ph
+  function applyStatic() {
+    document.querySelectorAll('[data-t]').forEach((el) => { el.textContent = T(el.dataset.t); });
+    document.querySelectorAll('[data-t-title]').forEach((el) => { el.title = T(el.dataset.tTitle); });
+    document.querySelectorAll('[data-t-ph]').forEach((el) => { el.placeholder = T(el.dataset.tPh); });
+    $('#btn-lang').textContent = LANG === 'de' ? 'DE' : 'EN';
+  }
+
+  async function switchLang() {
+    if (S.busy) return;
+    try {
+      S.settings = await call('setSettings', { lang: LANG === 'de' ? 'en' : 'de' });
+      await loadStrings(); applyStatic();
+      if (api.setLang) api.setLang(LANG);
+      renderShell();
+      if (!S.project) return;
+      renderTree(); renderOutline(); renderCodeHead();
+      if (!S.file) $('#code-empty').innerHTML = T('Select a file on the left');
+      // texts from the engine (reasons, notes, rules) are produced in the new language by analysing again
+      if (S.an) { let a = null; try { a = await call('analyze', { symbolId: S.an.symbol.id }); } catch (e) { a = null; } setAnalysis(a, true); }
+      else { renderInspector(); renderDock(); }
+    } catch (e) { fail(e); }
+  }
+
   function setTheme(theme, silent) {
     document.documentElement.dataset.theme = theme;
     if (api.setTheme) api.setTheme(theme);
@@ -110,7 +150,7 @@
     el.hidden = false;
     const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
     $('.progress-fill', el).style.width = pct + '%';
-    $('.progress-text', el).textContent = (p.phase === 'assets' ? 'Assets werden geprüft' : 'Quelldateien werden eingelesen') + ' – ' + p.done + ' von ' + p.total;
+    $('.progress-text', el).textContent = (p.phase === 'assets' ? T('Checking assets') : T('Reading source files')) + ' – ' + p.done + (' ' + T('of') + ' ') + p.total;
   }
 
   function setupSplitters() {
@@ -133,7 +173,7 @@
     });
   }
 
-  // ------------------------------------------------------------ Rahmen
+  // ------------------------------------------------------------ shell
   function renderShell() {
     const has = !!S.project;
     $('#welcome').hidden = has; $('#work').hidden = !has;
@@ -143,15 +183,15 @@
     const pend = has && S.project.bp ? S.project.bp.pending : 0;
     $('#bp-badge').hidden = !pend; $('#bp-badge').textContent = pend;
     $('#btn-undo').disabled = !S.lastBackup;
-    $('#btn-undo').title = S.lastBackup ? 'Zurücknehmen: ' + S.lastBackup.label : 'Noch keine Umbenennung in diesem Ordner';
-    if (!has) { renderWelcome(); $('#status').innerHTML = '<span>Kein Ordner geöffnet</span>'; return; }
+    $('#btn-undo').title = S.lastBackup ? (T('Undo:') + ' ') + S.lastBackup.label : T('No rename in this folder yet');
+    if (!has) { renderWelcome(); $('#status').innerHTML = ('<span>' + T('No folder open') + '</span>'); return; }
     const p = S.project;
     $('#btn-folder').innerHTML = I.folder + '<b>' + esc(p.name) + '</b><span>' + esc(p.root) + '</span>';
     $('#status').innerHTML =
-      '<span>' + plural(p.stats.files, 'Datei', 'Dateien') + '</span><span>' + p.stats.lines.toLocaleString('de-DE') + ' Zeilen</span>' +
-      '<span>' + plural(p.stats.classes, 'Klasse', 'Klassen') + ', ' + plural(p.stats.functions, 'Funktion', 'Funktionen') + '</span>' +
-      '<span>' + (p.projectRoot ? (p.isPlugin ? 'Plugin ' : 'Projekt ') + esc(p.name) + (p.contentDirs.length ? '' : ' (kein Content-Ordner)') : 'Keine .uproject gefunden – Blueprint-Prüfung nur anhand der U-Makros') + '</span>' +
-      '<span class="sp"></span><button id="st-backup" title="Backup-Ordner anzeigen">Backups: ' + esc(p.backupDir) + '</button>';
+      '<span>' + plural(p.stats.files, T('file'), T('files')) + '</span><span>' + p.stats.lines.toLocaleString(locale()) + (' ' + T('lines') + '</span>') +
+      '<span>' + plural(p.stats.classes, T('class'), T('classes')) + ', ' + plural(p.stats.functions, T('function'), T('functions')) + '</span>' +
+      '<span>' + (p.projectRoot ? (p.isPlugin ? 'Plugin ' : (T('Project') + ' ')) + esc(p.name) + (p.contentDirs.length ? '' : (' ' + T('(no Content folder)'))) : T('No .uproject found – Blueprint check based on U-macros only')) + '</span>' +
+      ('<span class="sp"></span><button id="st-backup" title="' + T('Show backup folder') + '">Backups: ') + esc(p.backupDir) + '</button>';
     $('#st-backup').onclick = () => api.reveal(p.backupDir);
   }
 
@@ -159,17 +199,17 @@
     const recent = (S.settings.recent || []).slice(0, 5);
     $('#welcome').innerHTML =
       '<div class="welcome-card">' +
-      '<h1>Unreal-C++ umbenennen, ohne dass etwas zerbricht</h1>' +
-      '<p class="lede">Wähle den Ordner mit deinen .h- und .cpp-Dateien. Ein Klick auf einen Namen zeigt jede Stelle, an der er verwendet wird – und ob Blueprints betroffen sind.</p>' +
-      '<div class="drop" id="drop"><p>Am besten den Source-Ordner eines Projekts wählen. Liegt er in einem Unreal-Projekt, werden auch die Assets im Content-Ordner geprüft.</p>' +
-      '<button class="btn primary" id="w-open">Ordner wählen</button></div>' +
-      (api.openSample ? '<p style="margin-top:10px;color:var(--faint);font-size:12.5px">Erst ausprobieren? <button class="btn link" id="w-sample">Beispielprojekt öffnen</button></p>' : '') +
-      (recent.length ? '<div class="recent"><h2>Zuletzt geöffnet</h2>' + recent.map((r) => '<button data-root="' + esc(r) + '">' + I.folder + '<b>' + esc(r.split(/[\\/]/).filter(Boolean).pop()) + '</b><span>' + esc(r) + '</span></button>').join('') + '</div>' : '') +
+      ('<h1>' + T('Rename Unreal C++ without breaking anything') + '</h1>') +
+      ('<p class="lede">' + T('Choose the folder with your .h and .cpp files. Clicking a name shows every place it is used – and whether Blueprints are affected.') + '</p>') +
+      ('<div class="drop" id="drop"><p>' + T('Ideally choose the Source folder of a project. If it sits inside an Unreal project, the assets in the Content folder are checked as well.') + '</p>') +
+      ('<button class="btn primary" id="w-open">' + T('Choose folder') + '</button></div>') +
+      (api.openSample ? ('<p style="margin-top:10px;color:var(--faint);font-size:12.5px">' + T('Want to try it first?') + ' <button class="btn link" id="w-sample">' + T('Open the sample project') + '</button></p>') : '') +
+      (recent.length ? ('<div class="recent"><h2>' + T('Recently opened') + '</h2>') + recent.map((r) => '<button data-root="' + esc(r) + '">' + I.folder + '<b>' + esc(r.split(/[\\/]/).filter(Boolean).pop()) + '</b><span>' + esc(r) + '</span></button>').join('') + '</div>' : '') +
       '<div class="legend">' +
-      '<div><i class="pin certain"></i><span><b>Sicher</b> – eindeutig dieses Symbol, wird umbenannt</span></div>' +
-      '<div><i class="pin likely"></i><span><b>Vermutlich</b> – sehr wahrscheinlich gemeint, vorausgewählt</span></div>' +
-      '<div><i class="pin possible"></i><span><b>Möglich</b> – nicht auflösbar, du entscheidest</span></div>' +
-      '<div><i class="pin excluded"></i><span><b>Nicht betroffen</b> – gleicher Name, anderes Symbol</span></div>' +
+      ('<div><i class="pin certain"></i><span><b>' + T('Certain') + '</b> ' + T('– clearly this symbol, will be renamed') + '</span></div>') +
+      ('<div><i class="pin likely"></i><span><b>' + T('Likely') + '</b> ' + T('– very probably meant, preselected') + '</span></div>') +
+      ('<div><i class="pin possible"></i><span><b>' + T('Possible') + '</b> ' + T('– cannot be resolved, you decide') + '</span></div>') +
+      ('<div><i class="pin excluded"></i><span><b>' + T('Not affected') + '</b> ' + T('– same name, different symbol') + '</span></div>') +
       '</div></div>';
     $('#w-open').onclick = chooseFolder;
     if ($('#w-sample')) $('#w-sample').onclick = async () => { try { openFolder(await api.openSample()); } catch (e) { fail(e); } };
@@ -200,7 +240,7 @@
       await loadLastBackup();
       renderShell(); renderTree(); renderOutline(); renderCodeHead(); renderInspector(); renderDock();
       $('#code-empty').hidden = false;
-      $('#code-empty').innerHTML = sum.files.length ? 'Links eine Datei auswählen' : 'In diesem Ordner wurden keine .h- oder .cpp-Dateien gefunden.<br>Ordner wie Intermediate, Binaries, Saved und ThirdParty werden übersprungen.';
+      $('#code-empty').innerHTML = sum.files.length ? T('Select a file on the left') : (T('No .h or .cpp files were found in this folder.') + '<br>' + T('Folders such as Intermediate, Binaries, Saved and ThirdParty are skipped.'));
       const first = sum.files.find((f) => f.header) || sum.files[0];
       if (first) openFile(first.id);
     } catch (e) { onProgress(null); fail(e); }
@@ -225,12 +265,12 @@
         const symId = S.an ? S.an.symbol.id : null;
         if (keep) await openFile(keep.id, { keepScroll: true }); else { S.file = null; renderCodeHead(); renderOutline(); $('#code-empty').hidden = false; }
         if (symId) { const a = await call('analyze', { symbolId: symId }); setAnalysis(a, true); }
-        toast(plural(r.changed, 'geänderte Datei', 'geänderte Dateien') + ' neu eingelesen', 'ok');
-      } else if (loud) toast('Alles aktuell – keine Änderungen auf der Festplatte', 'ok', 2200);
+        toast(plural(r.changed, T('changed file'), T('changed files')) + (' ' + T('re-read')), 'ok');
+      } else if (loud) toast(T('Everything is up to date – no changes on disk'), 'ok', 2200);
     } catch (e) { if (loud) fail(e); }
   }
 
-  // ------------------------------------------------------------ Dateibaum
+  // ------------------------------------------------------------ file tree
   function buildTree(files) {
     const root = { dirs: new Map(), files: [], path: '' };
     for (const f of files) {
@@ -247,7 +287,7 @@
   function renderTree() {
     const p = S.project; if (!p) return;
     const files = S.fileFilter ? p.files.filter((f) => f.rel.toLowerCase().includes(S.fileFilter)) : p.files;
-    $('#file-count').textContent = S.fileFilter ? files.length + ' von ' + p.files.length : String(p.files.length);
+    $('#file-count').textContent = S.fileFilter ? files.length + (' ' + T('of') + ' ') + p.files.length : String(p.files.length);
     const out = [];
     const walk = (node, depth) => {
       const dirs = Array.from(node.dirs.entries()).sort((a, b) => a[0].localeCompare(b[0]));
@@ -259,29 +299,42 @@
       }
       for (const f of node.files.slice().sort((a, b) => baseName(a.rel).localeCompare(baseName(b.rel)))) {
         const nm = baseName(f.rel), ext = nm.includes('.') ? nm.split('.').pop().toLowerCase() : '';
-        out.push('<div class="row' + (S.file && S.file.id === f.id ? ' active' : '') + '" data-file="' + f.id + '" title="' + esc(f.rel) + '" style="padding-left:' + (8 + depth * 13 + 16) + 'px"><span class="ext ' + (f.header ? 'h' : 'cpp') + '">' + esc(ext) + '</span><span class="nm">' + esc(nm) + '</span></div>');
+        out.push('<div class="row' + (S.file && S.file.id === f.id ? ' active' : '') + '" data-file="' + f.id + '" title="' + esc(f.rel) + '" style="padding-left:' + (8 + depth * 13 + 16) + 'px"><span class="ext ' + (f.header ? 'h' : 'cpp') + '">' + esc(ext) + '</span><span class="nm">' + esc(nm) + '</span>' +
+          '<button class="rowbtn" data-rename="' + f.id + '" title="' + T('Rename file') + '">' + I.pen + '</button></div>');
       }
     };
     walk(buildTree(files), 0);
-    $('#tree').innerHTML = out.join('') || '<div class="empty">Keine Datei passt zum Filter.</div>';
+    $('#tree').innerHTML = out.join('') || ('<div class="empty">' + T('No file matches the filter.') + '</div>');
   }
 
   function onTreeClick(e) {
     const row = e.target.closest('.row'); if (!row) return;
     if (row.dataset.dir !== undefined) { const d = row.dataset.dir; if (S.collapsed.has(d)) S.collapsed.delete(d); else S.collapsed.add(d); renderTree(); }
+    else if (e.target.closest('[data-rename]')) renameFile(+row.dataset.file);
     else if (row.dataset.file) openFile(+row.dataset.file);
   }
 
-  // ------------------------------------------------------------ Gliederung
+  // Select the file itself as the thing to rename (base name, e.g. MyActor for MyActor.h and MyActor.cpp)
+  async function renameFile(fileId) {
+    try {
+      await openFile(fileId);
+      const a = await call('symbolForFile', { fileId });
+      if (!a) return;
+      setAnalysis(a);
+      const inp = $('#dock .name-input'); if (inp) inp.focus();
+    } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------ outline
   function renderOutline() {
     const f = S.file;
     $('#outline-file').textContent = f ? baseName(f.rel) : '';
-    if (!f) { $('#outline').innerHTML = '<div class="empty">Keine Datei geöffnet.</div>'; return; }
+    if (!f) { $('#outline').innerHTML = ('<div class="empty">' + T('No file open.') + '</div>'); return; }
     const cur = S.an ? S.an.symbol : null;
     $('#outline').innerHTML = f.outline.map((o) =>
       '<div class="row k-' + o.kind + (cur && cur.declFileId === f.id && cur.declOffset === o.offset ? ' active' : '') + '" data-o="' + o.offset + '" data-l="' + o.line + '" style="padding-left:' + (10 + o.depth * 16) + 'px">' +
       '<span class="kdot">' + KIND_LETTER[o.kind] + '</span><span class="nm">' + esc(o.name) + '</span>' + (o.ue ? '<span class="uetag">U</span>' : '') + '</div>').join('') ||
-      '<div class="empty">In dieser Datei wurden keine Deklarationen erkannt.</div>';
+      ('<div class="empty">' + T('No declarations were recognised in this file.') + '</div>');
   }
   function onOutlineClick(e) {
     const row = e.target.closest('.row'); if (!row || !S.file) return;
@@ -289,7 +342,7 @@
     selectAt(S.file.id, +row.dataset.o);
   }
 
-  // ------------------------------------------------------------ Code-Ansicht
+  // ------------------------------------------------------------ code view
   function prepFile(f) {
     const text = f.text, ls = [0];
     for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) ls.push(i + 1);
@@ -324,17 +377,18 @@
 
   function renderCodeHead() {
     const f = S.file;
-    if (!f) { $('#code-head').innerHTML = '<span class="path">Keine Datei geöffnet</span>'; return; }
+    if (!f) { $('#code-head').innerHTML = ('<span class="path">' + T('No file open') + '</span>'); return; }
     const here = S.an ? S.an.occurrences.filter((o) => o.fileId === f.id && o.level !== 'excluded').length : 0;
-    $('#code-head').innerHTML = '<b>' + esc(baseName(f.rel)) + '</b><span class="path">' + esc(dirName(f.rel)) + '</span>' +
-      '<span class="hint">' + (S.an ? plural(here, 'Fundstelle', 'Fundstellen') + ' in dieser Datei' : 'Namen anklicken, um Verwendungen zu sehen') + '</span>';
+    $('#code-head').innerHTML = '<b>' + esc(baseName(f.rel)) + '</b><button class="ghost icon" id="ch-rename" title="' + T('Rename file') + '">' + I.pen + '</button><span class="path">' + esc(dirName(f.rel)) + '</span>' +
+      '<span class="hint">' + (S.an ? plural(here, T('occurrence'), T('occurrences')) + (' ' + T('in this file')) : T('Click a name to see where it is used')) + '</span>';
+    $('#ch-rename').onclick = () => renameFile(f.id);
   }
 
   function indexOccs() {
     const map = new Map(); const f = S.file;
     if (f && S.an) {
       for (const o of S.an.occurrences) {
-        if (o.fileId !== f.id) continue;
+        if (o.fileId !== f.id || o.category === 'file') continue;
         const l = o.line - 1;
         if (!map.has(l)) map.set(l, []);
         map.get(l).push(o);
@@ -352,12 +406,12 @@
     let html = '', pos = s;
     const piece = (a, b, cls, tokStart, o) => {
       const raw = text.slice(a, b), t = esc(raw);
-      const clickable = cls === 0 || cls === 2 || cls === 3 || cls === 4 || cls === 6 || cls === 11 || (cls === 10 && /^[A-Za-z_]\w*$/.test(raw));
+      const clickable = cls === 0 || cls === 2 || cls === 3 || cls === 4 || cls === 6 || cls === 11 || (cls === 12 && raw.charCodeAt(0) !== 39) || (cls === 10 && /^[A-Za-z_]\w*$/.test(raw));
       let c = cls > 0 ? 't' + cls : '';
       if (clickable) c += ' id';
       if (o) c += ' oc ' + o.level + (o.level !== 'excluded' && !isSelected(o) ? ' unsel' : '');
       if (!c) return t;
-      return '<span class="' + c.trim() + '"' + (clickable ? ' data-o="' + tokStart + '"' : '') + (o ? ' title="' + esc(LEVEL[o.level] + ': ' + o.reason) + '"' : '') + '>' + t + '</span>';
+      return '<span class="' + c.trim() + '"' + (clickable ? ' data-o="' + tokStart + '"' : '') + (o ? ' title="' + esc(T(LEVEL[o.level]) + ': ' + o.reason) + '"' : '') + '>' + t + '</span>';
     };
     const out = (a, b, cls, tokStart) => {
       let cur = a;
@@ -400,9 +454,9 @@
     if (!f || !S.an) { rail.innerHTML = ''; return; }
     const seen = new Set(); let html = '';
     for (const o of S.an.occurrences) {
-      if (o.fileId !== f.id) continue;
+      if (o.fileId !== f.id || o.category === 'file') continue;
       const key = o.line + o.level; if (seen.has(key)) continue; seen.add(key);
-      html += '<i class="' + o.level + '" data-l="' + (o.line - 1) + '" style="top:' + ((o.line - 1) / Math.max(1, f.n) * 100).toFixed(2) + '%" title="Zeile ' + o.line + ' – ' + LEVEL[o.level] + '"></i>';
+      html += '<i class="' + o.level + '" data-l="' + (o.line - 1) + '" style="top:' + ((o.line - 1) / Math.max(1, f.n) * 100).toFixed(2) + '%" title="' + T('Line') + ' ' + o.line + ' – ' + T(LEVEL[o.level]) + '"></i>';
     }
     rail.innerHTML = html;
   }
@@ -419,11 +473,11 @@
   function onCodeClick(e) {
     const el = e.target.closest('.id');
     if (!el || !S.file) return;
-    if (String(window.getSelection()).length > 0) return; // Textauswahl nicht stören
+    if (String(window.getSelection()).length > 0) return; // do not interfere with text selection
     selectAt(S.file.id, +el.dataset.o);
   }
 
-  // ------------------------------------------------------------ Symbol auswählen
+  // ------------------------------------------------------------ selecting a symbol
   async function selectAt(fileId, offset) {
     try {
       const a = await call('symbolAt', { fileId, offset });
@@ -450,35 +504,35 @@
       const r = await call('assets', { symbolId: a.symbol.id });
       if (S.an !== a) return;
       S.assets = r;
-      // Ohne Fund ist ein Redirect unnötig – Vorauswahl entsprechend setzen
+      // without a match a redirect is unnecessary – preselect accordingly
       if (!S.opts.redirectTouched && r.scan && r.scan.available) { S.opts.addRedirect = r.scan.hits.length > 0; renderDockOpts(); }
     } catch (e) { fail(e); } finally { S.assetsBusy = false; onProgress(null); if (S.an === a) renderBp(); }
   }
 
-  // ------------------------------------------------------------ Inspektor
+  // ------------------------------------------------------------ inspector
   function renderInspector() {
     const a = S.an, el = $('#insp-scroll');
     if (!a) {
-      el.innerHTML = '<div class="hero-empty"><h3>Noch nichts ausgewählt</h3><p>Klicke im Code auf eine Klasse, Funktion oder Variable. Hier erscheinen dann alle Stellen, an denen sie verwendet wird.</p>' +
-        '<div class="keys"><div><i class="pin certain"></i><span><b>Sicher</b> – eindeutig dieses Symbol</span></div><div><i class="pin likely"></i><span><b>Vermutlich</b> – sehr wahrscheinlich gemeint</span></div>' +
-        '<div><i class="pin possible"></i><span><b>Möglich</b> – ohne Compiler nicht auflösbar</span></div><div><i class="pin excluded"></i><span><b>Nicht betroffen</b> – gleicher Name, anderes Symbol</span></div></div></div>';
+      el.innerHTML = ('<div class="hero-empty"><h3>' + T('Nothing selected yet') + '</h3><p>' + T('Click a class, function or variable in the code. All places where it is used will appear here.') + '</p>') +
+        ('<div class="keys"><div><i class="pin certain"></i><span><b>' + T('Certain') + '</b> ' + T('– clearly this symbol') + '</span></div><div><i class="pin likely"></i><span><b>' + T('Likely') + '</b> ' + T('– very probably meant') + '</span></div>') +
+        ('<div><i class="pin possible"></i><span><b>' + T('Possible') + '</b> ' + T('– cannot be resolved without a compiler') + '</span></div><div><i class="pin excluded"></i><span><b>' + T('Not affected') + '</b> ' + T('– same name, different symbol') + '</span></div></div></div>');
       return;
     }
     const s = a.symbol, c = a.counts;
     const owner = s.owner && s.kind !== 'local' && s.kind !== 'param' ? '<i>' + esc(s.owner) + '::</i>' : '';
     let h = '<div class="node k-' + s.kind + '"><div class="node-head"><span class="kdot">' + KIND_LETTER[s.kind] + '</span><div class="node-title">' +
-      '<div class="sub">' + esc(s.kindLabel) + (s.declRel ? ' in ' + esc(baseName(s.declRel)) + ', Zeile ' + s.declLine : '') + '</div>' +
+      '<div class="sub">' + esc(s.kindLabel) + (s.declRel ? ' in ' + esc(baseName(s.declRel)) + (T(', line') + ' ') + s.declLine : '') + '</div>' +
       '<div class="name">' + (s.isValue ? (s.valueKey ? '<i>' + esc(s.valueKey) + ' = </i>' : '') + '&quot;' + esc(s.name) + '&quot;' : owner + esc(s.name)) + '</div></div></div><div class="node-body">';
-    if (s.declText) h += '<div class="decl" data-act="decl" title="Zur Deklaration springen">' + esc(s.declText) + '</div>';
+    if (s.declText) h += ('<div class="decl" data-act="decl" title="' + T('Jump to the declaration') + '">') + esc(s.declText) + '</div>';
     if (s.ue) h += '<div class="chips"><span class="chip um">' + esc(s.ue.macro) + '</span>' + s.ue.specs.concat(s.ue.meta).map((x) => '<span class="chip' + (/^Blueprint/.test(x) ? ' bp' : '') + '">' + esc(x) + '</span>').join('') + '</div>';
     for (const n of s.notes) h += '<div class="note">' + I.info + '<span>' + esc(n) + '</span></div>';
     if (s.block) h += '<div class="note block">' + I.err + '<span>' + esc(s.block) + '</span></div>';
     h += '</div></div>';
     h += '<div class="tally">' +
-      '<div><b>' + c.certain + '</b><span><i class="pin certain"></i>Sicher</span></div>' +
-      '<div><b>' + c.likely + '</b><span><i class="pin likely"></i>Vermutlich</span></div>' +
-      '<div><b>' + c.possible + '</b><span><i class="pin possible"></i>Möglich</span></div>' +
-      '<div><b>' + c.excluded + '</b><span><i class="pin excluded"></i>Nicht betroffen</span></div></div>';
+      '<div><b>' + c.certain + ('</b><span><i class="pin certain"></i>' + T('Certain') + '</span></div>') +
+      '<div><b>' + c.likely + ('</b><span><i class="pin likely"></i>' + T('Likely') + '</span></div>') +
+      '<div><b>' + c.possible + ('</b><span><i class="pin possible"></i>' + T('Possible') + '</span></div>') +
+      '<div><b>' + c.excluded + ('</b><span><i class="pin excluded"></i>' + T('Not affected') + '</span></div></div>');
     h += '<div id="bp-slot"></div><div id="occ-slot"></div>';
     el.innerHTML = h; el.scrollTop = 0;
     renderBp(); renderOccs();
@@ -489,17 +543,17 @@
     const v = S.assets ? S.assets.verdict : a.verdict;
     const scan = S.assets ? S.assets.scan : null;
     let h = '<div class="bp ' + (a.exposure.level === 'none' ? 'none' : '') + '"><div class="bp-head"><div class="bp-title"><h3>' + esc(v.title) + '</h3>' +
-      '<span class="bp-badge ' + v.level + '">' + (a.exposure.level === 'none' ? 'Blueprint: nein' : 'Blueprint: ' + VERDICT[v.level]) + '</span></div><p>' + esc(v.text) + '</p></div>';
+      '<span class="bp-badge ' + v.level + '">' + (a.exposure.level === 'none' ? T('Blueprint: no') : 'Blueprint: ' + T(VERDICT[v.level])) + '</span></div><p>' + esc(v.text) + '</p></div>';
     if (a.exposure.facts.length) h += '<ul class="facts">' + a.exposure.facts.map((f) => '<li class="f-' + f.tone + '"><i class="pin"></i><span>' + esc(f.text) + '</span></li>').join('') + '</ul>';
     if (a.assetCheck) {
-      if (S.assetsBusy) h += '<div class="assets"><div class="assets-head"><span>Assets im Content-Ordner werden geprüft …</span></div></div>';
+      if (S.assetsBusy) h += ('<div class="assets"><div class="assets-head"><span>' + T('Checking the assets in the Content folder …') + '</span></div></div>');
       else if (scan && scan.available) {
-        h += '<div class="assets"><div class="assets-head"><span>' + (scan.hits.length ? plural(scan.hits.length, 'Asset enthält', 'Assets enthalten') + ' den Namen' : 'Kein Treffer') + ' (' + scan.total + ' geprüft)</span><button class="btn link" data-act="assets">Erneut prüfen</button></div>';
+        h += '<div class="assets"><div class="assets-head"><span>' + (scan.hits.length ? plural(scan.hits.length, T('asset contains'), T('assets contain')) + (' ' + T('the name')) : T('No match')) + ' (' + scan.total + (' ' + T('checked)') + '</span><button class="btn link" data-act="assets">' + T('Check again') + '</button></div>');
         h += scan.hits.slice(0, 40).map((x) => '<div class="asset" title="' + esc(x.rel) + '"><i class="pin ' + (x.level === 'high' ? 'certain' : x.level === 'medium' ? 'likely' : 'possible') + '"></i><b>' + esc(x.name) + '</b><span class="kind">' + esc(x.kind) + '</span><small>' + esc(x.evidence.join(', ')) + '</small></div>').join('');
-        if (scan.hits.length > 40) h += '<div class="assets-head"><span>und ' + (scan.hits.length - 40) + ' weitere</span></div>';
+        if (scan.hits.length > 40) h += ('<div class="assets-head"><span>' + T('and') + ' ') + (scan.hits.length - 40) + (' ' + T('more') + '</span></div>');
         h += '</div>';
-      } else if (!a.contentAvailable) h += '<div class="assets"><div class="assets-head"><span>Kein Content-Ordner gefunden – die Assets konnten nicht geprüft werden.</span></div></div>';
-      else h += '<div class="assets"><div class="assets-head"><span>Assets noch nicht geprüft</span><button class="btn link" data-act="assets">Jetzt prüfen</button></div></div>';
+      } else if (!a.contentAvailable) h += ('<div class="assets"><div class="assets-head"><span>' + T('No Content folder found – the assets could not be checked.') + '</span></div></div>');
+      else h += ('<div class="assets"><div class="assets-head"><span>' + T('Assets not checked yet') + '</span><button class="btn link" data-act="assets">' + T('Check now') + '</button></div></div>');
     }
     slot.innerHTML = h + '</div>';
   }
@@ -508,6 +562,7 @@
     const a = S.an, f = S.filters;
     return a.occurrences.filter((o) => {
       if (o.category === 'include') return S.opts.renameFiles && !!a.fileRename;
+      if (o.category === 'file') return true;
       if (o.category === 'string') return f.string;
       if (o.category === 'comment') return f.comment;
       return f[o.level];
@@ -520,18 +575,18 @@
     const tg = (key, label, n, pin) => (n ? '<button class="tg' + (S.filters[key] ? ' on' : '') + '" data-act="filter" data-key="' + key + '">' + (pin ? '<i class="pin ' + pin + '"></i>' : '') + esc(label) + ' <b>' + n + '</b></button>' : '');
     const list = visibleOccs();
     const total = a.occurrences.filter((o) => o.category !== 'include').length;
-    let h = '<div class="sec-head"><h3>Fundstellen</h3><span>' + (total ? plural(c.files, 'Datei', 'Dateien') : '') + '</span></div>';
-    h += '<div class="toggles">' + tg('certain', 'Sicher', c.certain, 'certain') + tg('likely', 'Vermutlich', c.likely, 'likely') + tg('possible', 'Möglich', c.possible, 'possible') +
-      tg('string', 'Texte', c.string) + tg('comment', 'Kommentare', c.comment) + tg('excluded', 'Nicht betroffen', c.excluded, 'excluded') + '</div>';
+    let h = ('<div class="sec-head"><h3>' + T('Occurrences') + '</h3><span>') + (total ? plural(c.files, T('file'), T('files')) : '') + '</span></div>';
+    h += '<div class="toggles">' + tg('certain', T('Certain'), c.certain, 'certain') + tg('likely', T('Likely'), c.likely, 'likely') + tg('possible', T('Possible'), c.possible, 'possible') +
+      tg('string', T('Texts'), c.string) + tg('comment', T('Comments'), c.comment) + tg('excluded', T('Not affected'), c.excluded, 'excluded') + '</div>';
     const selectable = a.occurrences.filter((o) => o.category !== 'include' && o.level !== 'excluded');
     const comments = selectable.filter((o) => o.category === 'comment'), unsure = selectable.filter((o) => o.category === 'code' && o.level === 'possible');
     const allOn = (arr) => arr.length > 0 && arr.every((o) => S.sel.has(o.id));
     if (!a.symbol.block && (comments.length || unsure.length)) {
       h += '<div class="checks">' +
-        (unsure.length ? '<label class="ck"><input type="checkbox" data-act="bulk" data-key="unsure"' + (allOn(unsure) ? ' checked' : '') + '>Mögliche Stellen mit umbenennen</label>' : '') +
-        (comments.length ? '<label class="ck"><input type="checkbox" data-act="bulk" data-key="comments"' + (allOn(comments) ? ' checked' : '') + '>Kommentare mit umbenennen</label>' : '') + '</div>';
+        (unsure.length ? '<label class="ck"><input type="checkbox" data-act="bulk" data-key="unsure"' + (allOn(unsure) ? ' checked' : '') + ('>' + T('Rename possible places too') + '</label>') : '') +
+        (comments.length ? '<label class="ck"><input type="checkbox" data-act="bulk" data-key="comments"' + (allOn(comments) ? ' checked' : '') + ('>' + T('Rename comments too') + '</label>') : '') + '</div>';
     }
-    if (!list.length) { slot.innerHTML = h + '<div class="empty">' + (total ? 'Für die gewählten Filter gibt es keine Fundstellen.' : 'Der Name kommt im Ordner nirgends vor.') + '</div>'; return; }
+    if (!list.length) { slot.innerHTML = h + '<div class="empty">' + (total ? T('There are no occurrences for the selected filters.') : T('The name does not occur anywhere in the folder.')) + '</div>'; return; }
     const groups = new Map();
     for (const o of list) { if (!groups.has(o.fileId)) groups.set(o.fileId, []); groups.get(o.fileId).push(o); }
     if (!S.groupsOpen) {
@@ -561,7 +616,7 @@
           const dis = o.level === 'excluded' || o.category === 'include' || blocked;
           h += '<div class="oc-row ' + o.level + (S.curOcc === o.id ? ' cur' : '') + '" data-act="occ" data-id="' + o.id + '">' +
             '<input type="checkbox" data-act="check" data-id="' + o.id + '"' + (o.level !== 'excluded' && isSelected(o) ? ' checked' : '') + (dis ? ' disabled' : '') + '>' +
-            '<i class="pin ' + o.level + '" title="' + LEVEL[o.level] + '"></i><span class="lnno">' + o.line + '</span>' +
+            '<i class="pin ' + o.level + '" title="' + T(LEVEL[o.level]) + '"></i><span class="lnno">' + o.line + '</span>' +
             (o.title ? '<span class="snip ttl" title="' + esc(o.reason) + '">' + esc(o.title) + '</span>' : '<span class="snip">' + snip + '</span>') + '<span class="role">' + esc(o.role || '') + '</span>' +
             (o.title ? '<span class="why code" title="' + esc(o.reason) + '">' + snip + '</span>' : '<span class="why">' + esc(o.reason) + '</span>') + '</div>';
         }
@@ -570,8 +625,8 @@
       h += '</div>';
       if (shown >= S.shown) break;
     }
-    if (list.length > shown && shown >= S.shown) h += '<button class="more" data-act="more">Weitere Fundstellen anzeigen (' + (list.length - shown) + ')</button>';
-    if (S.filters.excluded && c.excluded > c.excludedShown) h += '<div class="empty">Von ' + c.excluded.toLocaleString('de-DE') + ' nicht betroffenen Stellen werden die ersten ' + c.excludedShown + ' angezeigt.</div>';
+    if (list.length > shown && shown >= S.shown) h += ('<button class="more" data-act="more">' + T('Show more occurrences (')) + (list.length - shown) + ')</button>';
+    if (S.filters.excluded && c.excluded > c.excludedShown) h += ('<div class="empty">' + T('Of') + ' ') + c.excluded.toLocaleString(locale()) + (' ' + T('unaffected places, the first') + ' ') + c.excludedShown + (' ' + T('are shown.') + '</div>');
     slot.innerHTML = h;
     slot.querySelectorAll('input[data-ind]').forEach((i) => { i.indeterminate = true; });
   }
@@ -607,7 +662,7 @@
     renderOccs(); renderWindow(true); updateDock();
   }
 
-  // ------------------------------------------------------------ Umbenennen-Leiste
+  // ------------------------------------------------------------ rename dock
   function selectionStats() {
     const a = S.an; if (!a) return { n: 0, files: 0 };
     const files = new Set(); let n = 0;
@@ -619,10 +674,10 @@
     const a = S.an, dock = $('#dock');
     if (!a) { dock.innerHTML = ''; return; }
     const blocked = !!a.symbol.block;
-    const isVal = a.symbol.isValue;
-    dock.innerHTML = '<div class="dock-label"><span>' + (isVal ? 'Neuer Wert für <b>' + (a.symbol.valueKey ? esc(a.symbol.valueKey) + ' ' : '') + '„' + esc(a.symbol.name) + '“</b>' : 'Neuer Name für <b>' + esc(a.symbol.name) + '</b>') + '</span><span id="dock-count"></span></div>' +
-      '<div class="dock-row"><input class="name-input" spellcheck="false" autocomplete="off" placeholder="' + (blocked ? 'Umbenennen nicht möglich' : isVal ? 'Neuen Wert eingeben' : 'Neuen Namen eingeben') + '" value="' + esc(S.newName) + '"' + (blocked ? ' disabled' : '') + '>' +
-      '<button class="btn primary" id="dock-go" disabled>Änderungen prüfen</button></div><div class="msgs" id="dock-msgs"></div><div class="opts" id="dock-opts"></div>';
+    const isVal = a.symbol.isValue, isFile = a.symbol.isFile;
+    dock.innerHTML = '<div class="dock-label"><span>' + (isFile ? (T('New name for the file') + ' <b>') + esc(a.symbol.name) + '</b>' : isVal ? (T('New value for') + ' <b>') + (a.symbol.valueKey ? esc(a.symbol.valueKey) + ' ' : '') + T('“') + esc(a.symbol.name) + (T('”') + '</b>') : (T('New name for') + ' <b>') + esc(a.symbol.name) + '</b>') + '</span><span id="dock-count"></span></div>' +
+      '<div class="dock-row"><input class="name-input" spellcheck="false" autocomplete="off" placeholder="' + (blocked ? T('Renaming not possible') : isFile ? T('Enter a new file name') : isVal ? T('Enter a new value') : T('Enter a new name')) + '" value="' + esc(S.newName) + '"' + (blocked ? ' disabled' : '') + '>' +
+      ('<button class="btn primary" id="dock-go" disabled>' + T('Review changes') + '</button></div><div class="msgs" id="dock-msgs"></div><div class="opts" id="dock-opts"></div>');
     const inp = $('.name-input', dock);
     inp.oninput = () => { S.newName = isVal ? inp.value : inp.value.trim(); S.val = null; updateDock(); validateSoon(); };
     inp.onkeydown = (e) => { if (e.key === 'Enter' && !$('#dock-go').disabled) openPreview(); };
@@ -642,11 +697,11 @@
     let h = '';
     if (a.fileRename) {
       const to = S.val && S.val.ok && S.val.fileBase ? S.val.fileBase : '…';
-      h += '<label class="ck"><input type="checkbox" data-opt="renameFiles"' + (S.opts.renameFiles ? ' checked' : '') + '><span>Dateien mit umbenennen: <code>' + esc(a.fileRename.base) + '.*</code> wird <code>' + esc(to) + '.*</code>, ' + plural(a.fileRename.includes, '#include', '#includes') + ' angepasst</span></label>';
+      h += '<label class="ck"><input type="checkbox" data-opt="renameFiles"' + (S.opts.renameFiles ? ' checked' : '') + ('><span>' + T('Rename the files too:') + ' <code>') + esc(a.fileRename.base) + ('.*</code> ' + T('turns into') + ' <code>') + esc(to) + '.*</code>, ' + plural(a.fileRename.includes, '#include', '#includes') + (' ' + T('adjusted') + '</span></label>');
     }
     if (a.redirect) {
-      if (a.redirect.iniPath) h += '<label class="ck"><input type="checkbox" data-opt="addRedirect"' + (S.opts.addRedirect ? ' checked' : '') + '><span>Core Redirect in <code>' + esc(a.redirect.iniRel || 'DefaultEngine.ini') + '</code> eintragen, damit Blueprints den neuen Namen finden</span></label>';
-      else h += '<div class="msg">' + I.info + '<span>Ohne .uproject kann kein Core Redirect eingetragen werden. Die passende Zeile steht in der Vorschau zum Kopieren.</span></div>';
+      if (a.redirect.iniPath) h += '<label class="ck"><input type="checkbox" data-opt="addRedirect"' + (S.opts.addRedirect ? ' checked' : '') + ('><span>' + T('Add a core redirect to') + ' <code>') + esc(a.redirect.iniRel || 'DefaultEngine.ini') + ('</code> ' + T('so Blueprints find the new name') + '</span></label>');
+      else h += '<div class="msg">' + I.info + ('<span>' + T('Without a .uproject no core redirect can be added. The matching line is shown in the preview for copying.') + '</span></div>');
     }
     el.innerHTML = h;
   }
@@ -654,7 +709,7 @@
   function updateDock() {
     const a = S.an; if (!a || !$('#dock-go')) return;
     const st = selectionStats();
-    $('#dock-count').innerHTML = a.symbol.block ? '' : '<b>' + plural(st.n, 'Stelle', 'Stellen') + '</b> in ' + plural(st.files, 'Datei', 'Dateien') + ' ausgewählt';
+    $('#dock-count').innerHTML = a.symbol.block ? '' : '<b>' + plural(st.n, T('place'), T('places')) + '</b> in ' + plural(st.files, T('file'), T('files')) + (' ' + T('selected'));
     const msgs = $('#dock-msgs'), inp = $('#dock .name-input');
     let h = '';
     if (S.val && S.newName) {
@@ -662,7 +717,7 @@
         if (m.quiet) continue;
         h += '<div class="msg ' + m.level + '">' + (m.level === 'error' ? I.err : m.level === 'warn' ? I.warn : I.info) + '<span>' + esc(m.text) + '</span></div>';
       }
-      if (S.val.ok && !S.val.messages.length) h += '<div class="msg ok">' + I.ok + '<span>' + (a.symbol.isValue ? 'Der Wert kann so eingesetzt werden.' : 'Der Name ist gültig und noch frei.') + '</span></div>';
+      if (S.val.ok && !S.val.messages.length) h += '<div class="msg ok">' + I.ok + '<span>' + (a.symbol.isValue ? T('The value can be used as it is.') : a.symbol.isFile ? T('The file name is valid and still free.') : T('The name is valid and still free.')) + '</span></div>';
     }
     msgs.innerHTML = h;
     const bad = !!(S.val && !S.val.ok && S.newName && !S.val.messages.every((m) => m.quiet));
@@ -686,7 +741,7 @@
 
   const renameArgs = () => ({ symbolId: S.an.symbol.id, newName: S.newName, selected: Array.from(S.sel), renameFiles: !!(S.an.fileRename && S.opts.renameFiles), addRedirect: !!(S.an.redirect && S.an.redirect.iniPath && S.opts.addRedirect) });
 
-  // ------------------------------------------------------------ Dialoge
+  // ------------------------------------------------------------ dialogs
   function openModal(html, cls) {
     const ov = $('#overlay');
     ov.innerHTML = '<div class="modal ' + (cls || '') + '" role="dialog" aria-modal="true">' + html + '</div>';
@@ -710,26 +765,26 @@
     const skipped = a.occurrences.filter((o) => o.category === 'code' && o.level !== 'excluded' && !S.sel.has(o.id)).length;
     let body = '';
     for (const p of pv.problems) body += '<div class="callout warn">' + I.warn + '<div><b>' + esc(p) + '</b></div></div>';
-    if (pv.redirect) body += '<div class="callout">' + I.info + '<div><b>Core Redirect</b> wird in ' + esc(a.redirect.iniRel || pv.redirect.iniPath) + ' eingetragen. Blueprints und gespeicherte Werte finden das Symbol damit unter dem neuen Namen.<span class="redirect">' + esc(pv.redirect.line) + '</span>' + (pv.redirect.note ? '<span style="display:block;margin-top:3px">' + esc(pv.redirect.note) + '</span>' : '') + '</div></div>';
-    else if (a.redirect && S.val && S.val.redirectLine) body += '<div class="callout warn">' + I.warn + '<div><b>Kein Core Redirect.</b> Das Symbol ist für Unreal sichtbar. Wenn Assets es verwenden, diese Zeile unter [CoreRedirects] in die DefaultEngine.ini eintragen:<span class="redirect">' + esc(S.val.redirectLine) + '</span></div></div>';
-    if (skipped) body += '<div class="callout warn">' + I.warn + '<div><b>' + plural(skipped, 'Fundstelle ist', 'Fundstellen sind') + ' nicht ausgewählt</b> und behalten den alten Namen. Falls sie doch dieses Symbol meinen, meldet der Compiler dort einen Fehler.</div></div>';
+    if (pv.redirect) body += '<div class="callout">' + I.info + ('<div><b>' + T('Core redirect') + '</b> ' + T('goes into') + ' ') + esc(a.redirect.iniRel || pv.redirect.iniPath) + (' ' + T('so that Blueprints and stored values find the symbol under its new name.') + '<span class="redirect">') + esc(pv.redirect.line) + '</span>' + (pv.redirect.note ? '<span style="display:block;margin-top:3px">' + esc(pv.redirect.note) + '</span>' : '') + '</div></div>';
+    else if (a.redirect && S.val && S.val.redirectLine) body += '<div class="callout warn">' + I.warn + ('<div><b>' + T('No core redirect.') + '</b> ' + T('The symbol is visible to Unreal. If assets use it, add this line under [CoreRedirects] in DefaultEngine.ini:') + '<span class="redirect">') + esc(S.val.redirectLine) + '</span></div></div>';
+    if (skipped) body += '<div class="callout warn">' + I.warn + '<div><b>' + plural(skipped, T('occurrence is'), T('occurrences are')) + (' ' + T('not selected') + '</b> ' + T('and will keep the old name. If they do refer to this symbol after all, the compiler will report an error there.') + '</div></div>');
     let lines = 0;
     for (const f of pv.files) {
-      body += '<div class="dfile"><div class="dfile-head"><b>' + esc(baseName(f.rel)) + '</b>' + (f.toRel ? '<span class="mv">wird zu ' + esc(baseName(f.toRel)) + '</span>' : '') + '<span class="path" style="color:var(--faint)">' + esc(dirName(f.rel)) + '</span><span class="n">' + plural(f.edits, 'Änderung', 'Änderungen') + '</span></div>';
+      body += '<div class="dfile"><div class="dfile-head"><b>' + esc(baseName(f.rel)) + '</b>' + (f.toRel ? ('<span class="mv">' + T('becomes') + ' ') + esc(baseName(f.toRel)) + '</span>' : '') + '<span class="path" style="color:var(--faint)">' + esc(dirName(f.rel)) + '</span><span class="n">' + plural(f.edits, T('change'), T('changes')) + '</span></div>';
       for (const l of f.lines) {
         if (lines++ > 700) break;
         body += '<div class="dline del"><span>' + l.line + '</span><span class="sg">−</span><span class="c">' + markRanges(l.before, l.rb) + '</span></div>' +
           '<div class="dline add"><span>' + l.line + '</span><span class="sg">+</span><span class="c">' + markRanges(l.after, l.ra) + '</span></div><div class="dsep"></div>';
       }
       body += '</div>';
-      if (lines > 700) { body += '<div class="empty">Die Vorschau zeigt die ersten 700 geänderten Zeilen. Umbenannt werden alle ' + pv.count + ' ausgewählten Stellen.</div>'; break; }
+      if (lines > 700) { body += ('<div class="empty">' + T('The preview shows the first 700 changed lines. All') + ' ') + pv.count + (' ' + T('selected places will be renamed.') + '</div>'); break; }
     }
     const m = openModal(
-      '<div class="modal-head"><div><h2><code>' + esc(pv.oldName) + '</code><span class="arrow">wird zu</span><code>' + esc(pv.newName) + '</code></h2>' +
-      '<p>' + plural(pv.count, 'Stelle', 'Stellen') + ' in ' + plural(pv.fileCount, 'Datei', 'Dateien') + (pv.fileRenames.length ? ', ' + plural(pv.fileRenames.length, 'Datei wird', 'Dateien werden') + ' umbenannt' : '') + '. Noch ist nichts geändert.</p></div>' +
-      '<button class="ghost icon x" data-x title="Schließen">' + I.x + '</button></div>' +
+      '<div class="modal-head"><div><h2><code>' + esc(pv.oldName) + ('</code><span class="arrow">' + T('becomes') + '</span><code>') + esc(pv.newName) + '</code></h2>' +
+      '<p>' + plural(pv.count, T('place'), T('places')) + ' in ' + plural(pv.fileCount, T('file'), T('files')) + (pv.fileRenames.length ? ', ' + plural(pv.fileRenames.length, T('file will be'), T('files will be')) + (' ' + T('renamed')) : '') + (T('. Nothing has been changed yet.') + '</p></div>') +
+      ('<button class="ghost icon x" data-x title="' + T('Close') + '">') + I.x + '</button></div>' +
       '<div class="modal-body">' + body + '</div>' +
-      '<div class="modal-foot"><span class="sp">Vorher wird ein Backup aller ' + S.project.stats.files + ' Quelldateien angelegt.</span><button class="btn" data-x>Abbrechen</button><button class="btn primary" id="pv-apply"' + (pv.problems.length ? ' disabled' : '') + '>Backup anlegen und umbenennen</button></div>');
+      ('<div class="modal-foot"><span class="sp">' + T('A backup of all') + ' ') + S.project.stats.files + (' ' + T('source files is created first.') + '</span><button class="btn" data-x>' + T('Cancel') + '</button><button class="btn primary" id="pv-apply"') + (pv.problems.length ? ' disabled' : '') + ('>' + T('Create backup and rename') + '</button></div>'));
     m.querySelectorAll('[data-x]').forEach((b) => { b.onclick = closeModal; });
     $('#pv-apply', m).onclick = () => applyRename(st);
     $('#pv-apply', m).focus();
@@ -738,15 +793,15 @@
   async function applyRename() {
     if (S.busy) return;
     S.busy = true;
-    const btn = $('#pv-apply'); if (btn) { btn.disabled = true; btn.textContent = 'Wird umbenannt …'; }
+    const btn = $('#pv-apply'); if (btn) { btn.disabled = true; btn.textContent = T('Renaming …'); }
     const a = S.an, oldRel = S.file ? S.file.rel : null;
     try {
       const r = await call('apply', renameArgs());
       S.busy = false;
       S.project = r.summary; await loadLastBackup(); renderShell(); renderTree();
-      // geöffnete Datei wiederfinden (auch nach Datei-Umbenennung)
+      // find the open file again (also after a file rename)
       let target = S.project.files.find((f) => f.rel === oldRel);
-      if (!target && a.fileRename && oldRel) target = S.project.files.find((f) => r.renamedTo.includes(f.rel) && f.rel.split('.').pop() === oldRel.split('.').pop());
+      if (!target && r.renamedTo.length && oldRel) target = S.project.files.find((f) => r.renamedTo.includes(f.rel) && f.rel.split('.').pop() === oldRel.split('.').pop());
       const newId = r.newSymbolId || guessId(a.symbol, r.newName);
       S.an = null; S.newName = ''; S.val = null;
       if (target) await openFile(target.id, { reload: true, keepScroll: true }); else { S.file = null; renderCodeHead(); renderOutline(); $('#code-empty').hidden = false; }
@@ -770,10 +825,10 @@
 
   function showResult(r) {
     const m = openModal(
-      '<div class="modal-head"><div><h2>Umbenannt</h2><p>' + plural(r.count, 'Stelle', 'Stellen') + ' in ' + plural(r.files, 'Datei', 'Dateien') + ' geändert' + (r.renamed ? ', ' + plural(r.renamed, 'Datei', 'Dateien') + ' umbenannt' : '') + (r.redirect && r.redirect.changed ? ', Core Redirect eingetragen' : '') + '.</p></div>' +
-      '<button class="ghost icon x" data-x title="Schließen">' + I.x + '</button></div>' +
+      ('<div class="modal-head"><div><h2>' + T('Renamed') + '</h2><p>') + plural(r.count, T('place'), T('places')) + ' in ' + plural(r.files, T('file'), T('files')) + (' ' + T('changed')) + (r.renamed ? ', ' + plural(r.renamed, T('file'), T('files')) + (' ' + T('renamed')) : '') + (r.redirect && r.redirect.changed ? T(', core redirect added') : '') + '.</p></div>' +
+      ('<button class="ghost icon x" data-x title="' + T('Close') + '">') + I.x + '</button></div>' +
       '<div class="modal-body result"><div class="big">' + esc(r.label) + '</div><ul>' + r.hints.map((h) => '<li>' + esc(h) + '</li>').join('') + '</ul></div>' +
-      '<div class="modal-foot"><span class="sp">Backup vom Stand davor ist angelegt.</span>' + (r.assetHits ? '<button class="btn" id="rs-bp">Blueprints aktualisieren</button>' : '') + '<button class="btn" id="rs-undo">Rückgängig machen</button><button class="btn primary" data-x>Fertig</button></div>', 'narrow');
+      ('<div class="modal-foot"><span class="sp">' + T('A backup of the previous state has been created.') + '</span>') + (r.assetHits ? ('<button class="btn" id="rs-bp">' + T('Update Blueprints') + '</button>') : '') + ('<button class="btn" id="rs-undo">' + T('Undo') + '</button><button class="btn primary" data-x>' + T('Done') + '</button></div>'), 'narrow');
     m.querySelectorAll('[data-x]').forEach((b) => { b.onclick = closeModal; });
     if ($('#rs-bp', m)) $('#rs-bp', m).onclick = () => { closeModal(); openBp(); };
     $('#rs-undo', m).onclick = () => restore(r.backupId);
@@ -791,16 +846,16 @@
       if (keep) await openFile(keep.id, { reload: true, keepScroll: true });
       else { S.file = null; renderCodeHead(); renderOutline(); $('#code-window').innerHTML = ''; $('#code-empty').hidden = false; const first = S.project.files.find((f) => f.header) || S.project.files[0]; if (first) await openFile(first.id); }
       setAnalysis(null);
-      toast('Wiederhergestellt: ' + r.label + ' (' + plural(r.restored, 'Datei', 'Dateien') + (r.removed.length ? ', ' + r.removed.length + ' entfernt' : '') + (r.assets ? ', ' + plural(r.assets, 'Asset', 'Assets') + ' zurückgesetzt' : '') + '). Der Stand davor liegt ebenfalls als Backup vor.', 'ok', 7000);
+      toast((T('Restored:') + ' ') + r.label + ' (' + plural(r.restored, T('file'), T('files')) + (r.removed.length ? ', ' + r.removed.length + (' ' + T('removed')) : '') + (r.assets ? ', ' + plural(r.assets, T('asset'), T('assets')) + (' ' + T('reset')) : '') + T('). The previous state is available as a backup too.'), 'ok', 7000);
     } catch (e) { S.busy = false; fail(e); }
   }
 
   function undoLast() {
     const b = S.lastBackup; if (!b) return;
     const m = openModal(
-      '<div class="modal-head"><div><h2>Letzte Umbenennung zurücknehmen?</h2><p>Der Ordner wird auf den Stand vor dieser Änderung zurückgesetzt.</p></div><button class="ghost icon x" data-x>' + I.x + '</button></div>' +
-      '<div class="modal-body result"><div class="big">' + esc(b.label) + '</div><ul><li>' + esc(fmtTime(b.createdAt)) + ' – ' + esc(b.detail) + '</li><li>Alle ' + b.files + ' Quelldateien werden auf diesen Stand zurückgesetzt. Auch was du seitdem im Editor geändert hast, wird überschrieben.</li><li>Assets, die danach über „Blueprints“ neu gespeichert wurden, gehen ebenfalls auf ihren alten Stand zurück.</li><li>Der jetzige Stand wird vorher automatisch gesichert und lässt sich über „Backups“ zurückholen.</li></ul></div>' +
-      '<div class="modal-foot"><span class="sp"></span><button class="btn" data-x>Abbrechen</button><button class="btn primary" id="un-go">Zurücknehmen</button></div>', 'narrow');
+      ('<div class="modal-head"><div><h2>' + T('Undo the last rename?') + '</h2><p>' + T('The folder is reset to the state before this change.') + '</p></div><button class="ghost icon x" data-x>') + I.x + '</button></div>' +
+      '<div class="modal-body result"><div class="big">' + esc(b.label) + '</div><ul><li>' + esc(fmtTime(b.createdAt)) + ' – ' + esc(b.detail) + ('</li><li>' + T('All') + ' ') + b.files + (' ' + T('source files are reset to this state. Anything you changed in your editor since then is overwritten as well.') + '</li><li>' + T('Assets that were resaved via “Blueprints” afterwards go back to their old state too.') + '</li><li>' + T('The current state is backed up automatically first and can be brought back via “Backups”.') + '</li></ul></div>') +
+      ('<div class="modal-foot"><span class="sp"></span><button class="btn" data-x>' + T('Cancel') + '</button><button class="btn primary" id="un-go">' + T('Revert') + '</button></div>'), 'narrow');
     m.querySelectorAll('[data-x]').forEach((x) => { x.onclick = closeModal; });
     $('#un-go', m).onclick = () => restore(b.id);
   }
@@ -809,34 +864,34 @@
     if (!S.project) return;
     let data;
     try { data = await call('listBackups'); } catch (e) { fail(e); return; }
-    const TAG = { rename: 'Umbenennung', manual: 'Von Hand', 'pre-restore': 'Vor Wiederherstellung', assets: 'Assets' };
+    const TAG = { rename: T('Rename'), manual: T('Manual'), 'pre-restore': T('Before restore'), assets: 'Assets' };
     const rows = data.items.map((b) =>
       '<div class="bk" data-id="' + b.id + '"><div><span class="tag">' + TAG[b.kind] + '</span><b>' + esc(b.label) + '</b></div>' +
-      '<div class="acts"><button class="btn small" data-do="restore">Wiederherstellen</button><button class="btn small danger" data-do="delete">Löschen</button></div>' +
-      '<div class="meta">' + esc(fmtTime(b.createdAt)) + ' – ' + esc(b.detail || '') + ' – ' + b.files + ' Dateien, ' + fmtBytes(b.bytes) + '</div></div>').join('');
+      ('<div class="acts"><button class="btn small" data-do="restore">' + T('Restore') + '</button><button class="btn small danger" data-do="delete">' + T('Delete') + '</button></div>') +
+      '<div class="meta">' + esc(fmtTime(b.createdAt)) + ' – ' + esc(b.detail || '') + ' – ' + b.files + (' ' + T('files,') + ' ') + fmtBytes(b.bytes) + '</div></div>').join('');
     const m = openModal(
-      '<div class="modal-head"><div><h2>Backups</h2><p>Vor jeder Umbenennung wird der komplette Quellordner gesichert. Wiederherstellen setzt ihn auf diesen Stand zurück.</p></div><button class="ghost icon x" data-x>' + I.x + '</button></div>' +
-      '<div class="modal-body">' + (rows || '<div class="empty">Noch keine Backups für diesen Ordner. Das erste entsteht automatisch bei der ersten Umbenennung.</div>') + '</div>' +
-      '<div class="modal-foot"><span class="sp" title="' + esc(data.dir) + '" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(data.dir) + '</span><button class="btn" id="bk-reveal">Ordner zeigen</button><button class="btn" id="bk-new">Jetzt sichern</button></div>', 'narrow');
+      ('<div class="modal-head"><div><h2>Backups</h2><p>' + T('Before every rename the complete source folder is backed up. Restoring resets it to that state.') + '</p></div><button class="ghost icon x" data-x>') + I.x + '</button></div>' +
+      '<div class="modal-body">' + (rows || ('<div class="empty">' + T('No backups for this folder yet. The first one is created automatically with the first rename.') + '</div>')) + '</div>' +
+      '<div class="modal-foot"><span class="sp" title="' + esc(data.dir) + '" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(data.dir) + ('</span><button class="btn" id="bk-reveal">' + T('Show folder') + '</button><button class="btn" id="bk-new">' + T('Back up now') + '</button></div>'), 'narrow');
     m.querySelectorAll('[data-x]').forEach((x) => { x.onclick = closeModal; });
     $('#bk-reveal', m).onclick = () => api.reveal(data.dir);
-    $('#bk-new', m).onclick = async () => { try { await call('createBackup', {}); toast('Backup angelegt', 'ok'); openBackups(); } catch (e) { fail(e); } };
+    $('#bk-new', m).onclick = async () => { try { await call('createBackup', {}); toast(T('Backup created'), 'ok'); openBackups(); } catch (e) { fail(e); } };
     m.querySelectorAll('.bk button').forEach((btn) => {
       btn.onclick = async () => {
         const id = btn.closest('.bk').dataset.id;
         if (btn.dataset.do === 'restore') {
           if (btn.dataset.armed) { restore(id); return; }
-          btn.dataset.armed = '1'; btn.textContent = 'Wirklich zurücksetzen?'; btn.classList.add('primary');
-          setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = 'Wiederherstellen'; btn.classList.remove('primary'); } }, 4000);
+          btn.dataset.armed = '1'; btn.textContent = T('Really reset?'); btn.classList.add('primary');
+          setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = T('Restore'); btn.classList.remove('primary'); } }, 4000);
         } else {
-          if (!btn.dataset.armed) { btn.dataset.armed = '1'; btn.textContent = 'Endgültig löschen?'; setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = 'Löschen'; } }, 4000); return; }
+          if (!btn.dataset.armed) { btn.dataset.armed = '1'; btn.textContent = T('Delete permanently?'); setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = T('Delete'); } }, 4000); return; }
           try { await call('deleteBackup', { id }); await loadLastBackup(); openBackups(); } catch (e) { fail(e); }
         }
       };
     });
   }
 
-  // ------------------------------------------------------------ Blueprints über die Engine aktualisieren
+  // ------------------------------------------------------------ updating Blueprints through the engine
   async function openBp() {
     if (!S.project) return;
     let st;
@@ -853,9 +908,9 @@
 
   function drawBp() {
     const b = S.bp, st = b.st;
-    const head = '<div class="modal-head"><div><h2>Blueprints aktualisieren</h2><p>Unreal lädt die betroffenen Assets und speichert sie mit den neuen Namen. Geschrieben werden sie dabei nur von der Engine selbst.</p></div><button class="ghost icon x" data-x' + (b.running ? ' disabled' : '') + '>' + I.x + '</button></div>';
+    const head = ('<div class="modal-head"><div><h2>' + T('Update Blueprints') + '</h2><p>' + T('Unreal loads the affected assets and saves them with the new names. They are only ever written by the engine itself.') + '</p></div><button class="ghost icon x" data-x') + (b.running ? ' disabled' : '') + '>' + I.x + '</button></div>';
     if (!st.available) {
-      const m0 = openModal(head + '<div class="modal-body"><div class="empty">' + esc(st.reason) + '</div></div><div class="modal-foot"><span class="sp"></span><button class="btn primary" data-x>Schließen</button></div>', 'narrow');
+      const m0 = openModal(head + '<div class="modal-body"><div class="empty">' + esc(st.reason) + ('</div></div><div class="modal-foot"><span class="sp"></span><button class="btn primary" data-x>' + T('Close') + '</button></div>'), 'narrow');
       m0.querySelectorAll('[data-x]').forEach((x) => { x.onclick = closeModal; });
       return;
     }
@@ -863,33 +918,33 @@
     if (!b.sel) b.sel = new Set(open);
     for (const r of Array.from(b.sel)) if (!open.includes(r)) b.sel.delete(r);
     const e = st.engine, engOk = e && e.root && !e.invalid;
-    let body = '<div class="callout">' + I.info + '<div><b>Dieser Schritt ist freiwillig.</b> Mit dem Core Redirect funktionieren die Blueprints schon jetzt. Hier schreibt Unreal die neuen Namen fest in die Assets – danach kann der Redirect entfallen.</div></div>';
-    body += '<div class="bpx-engine' + (engOk ? '' : ' miss') + '"><b>' + (engOk ? 'Engine' + (e.version ? ' ' + esc(e.version) : '') : 'Engine nicht gefunden') + '</b><span class="p">' + (engOk ? esc(e.root) : (e && e.assoc ? 'Das Projekt verlangt Version ' + esc(e.assoc) + '. Bitte den Installationsordner wählen.' : 'Bitte den Installationsordner der Engine wählen.')) + '</span>' +
-      '<button class="btn small" id="bpx-pick"' + (b.running ? ' disabled' : '') + '>' + (engOk ? 'Ändern' : 'Engine-Ordner wählen') + '</button></div>';
-    if (!st.items.length) body += '<div class="empty">Nichts offen. Sobald du etwas umbenennst, das in Assets verwendet wird, erscheint es hier.</div>';
+    let body = '<div class="callout">' + I.info + ('<div><b>' + T('This step is optional.') + '</b> ' + T('With the core redirect the Blueprints already work. Here Unreal writes the new names permanently into the assets – after that the redirect is no longer needed.') + '</div></div>');
+    body += '<div class="bpx-engine' + (engOk ? '' : ' miss') + '"><b>' + (engOk ? 'Engine' + (e.version ? ' ' + esc(e.version) : '') : T('Engine not found')) + '</b><span class="p">' + (engOk ? esc(e.root) : (e && e.assoc ? (T('The project requires version') + ' ') + esc(e.assoc) + T('. Please choose the installation folder.') : T('Please choose the installation folder of the engine.'))) + '</span>' +
+      '<button class="btn small" id="bpx-pick"' + (b.running ? ' disabled' : '') + '>' + (engOk ? T('Change') : T('Choose engine folder')) + '</button></div>';
+    if (!st.items.length) body += ('<div class="empty">' + T('Nothing pending. As soon as you rename something that is used in assets, it shows up here.') + '</div>');
     for (const it of st.items) {
       body += '<div class="bpx-item"><div class="bpx-head"><b>' + esc(it.label) + '</b><span>' + esc(fmtTime(it.at)) + '</span></div>';
       for (const a of it.assets) {
-        const status = !a.exists ? 'Datei nicht mehr vorhanden' : !a.open ? 'enthält den neuen Namen' : a.resaved ? 'neu gespeichert, alter Name steht weiter drin – vermutlich etwas Gleichnamiges' : 'enthält noch den alten Namen';
+        const status = !a.exists ? T('file no longer exists') : !a.open ? T('contains the new name') : a.resaved ? T('resaved, old name is still in there – probably something else with the same name') : T('still contains the old name');
         body += '<label class="bpx-asset" title="' + esc(a.rel) + '"><input type="checkbox" data-rel="' + esc(a.rel) + '"' + (a.open && b.sel.has(a.rel) ? ' checked' : '') + (a.open && !b.running ? '' : ' disabled') + '>' +
           '<i class="pin ' + (!a.open ? 'certain' : a.resaved ? 'possible' : 'likely') + '"></i><b>' + esc(a.name) + '</b><small>' + esc(a.kind) + ' – ' + status + '</small></label>';
       }
       const doneAll = it.open === 0, doneSure = it.openSure === 0;
-      body += '<div class="bpx-foot"><span class="sp">' + (it.redirectLine ? (it.redirectPresent ? 'Redirect aktiv: <code>' + esc(it.redirectLine) + '</code>' : 'Der Redirect steht nicht mehr in der ini.') : 'Ohne Core Redirect umbenannt – diese Assets müssen im Editor von Hand angepasst werden.') + '</span>' +
-        (it.redirectLine && it.redirectPresent && doneSure ? '<button class="btn small" data-fin="' + it.id + '" data-rm="1"' + (b.running ? ' disabled' : '') + ' title="' + (doneAll ? 'Kein Asset enthält den alten Namen mehr' : 'Alle Assets wurden neu gespeichert') + '">Redirect entfernen</button>' : '') +
-        '<button class="btn small" data-fin="' + it.id + '"' + (b.running ? ' disabled' : '') + ' title="Eintrag aus dieser Liste nehmen, Redirect bleibt stehen">' + (doneAll ? 'Erledigt' : 'Aus der Liste nehmen') + '</button></div></div>';
+      body += '<div class="bpx-foot"><span class="sp">' + (it.redirectLine ? (it.redirectPresent ? (T('Redirect active:') + ' <code>') + esc(it.redirectLine) + '</code>' : T('The redirect is no longer in the ini.')) : T('Renamed without a core redirect – these assets have to be adjusted by hand in the editor.')) + '</span>' +
+        (it.redirectLine && it.redirectPresent && doneSure ? '<button class="btn small" data-fin="' + it.id + '" data-rm="1"' + (b.running ? ' disabled' : '') + ' title="' + (doneAll ? T('No asset contains the old name any more') : T('All assets have been resaved')) + ('">' + T('Remove redirect') + '</button>') : '') +
+        '<button class="btn small" data-fin="' + it.id + '"' + (b.running ? ' disabled' : '') + (' title="' + T('Remove this entry from the list, the redirect stays') + '">') + (doneAll ? T('Resolved') : T('Remove from list')) + '</button></div></div>';
     }
     if (st.items.length) {
-      body += '<div class="bpx-steps"><button class="btn" id="bpx-build"' + (engOk && e.buildScript && !b.running ? '' : ' disabled') + '>1. Projekt kompilieren</button>' +
-        '<button class="btn primary" id="bpx-resave"' + (engOk && e.editorCmd && b.sel.size && !b.running ? '' : ' disabled') + '>2. Assets neu speichern (' + b.sel.size + ')</button>' +
-        (b.running ? '<button class="btn danger" id="bpx-cancel">Abbrechen</button>' : '') +
-        '<label class="ck"><input type="checkbox" id="bpx-co"' + (b.autoCheckout ? ' checked' : '') + (b.running ? ' disabled' : '') + '>Dateien automatisch auschecken (Perforce, Plastic)</label></div>' +
-        '<div class="note">' + I.warn + '<span>Vorher den Unreal Editor schließen. Schritt 2 braucht den kompilierten Stand mit den neuen Namen – entweder über Schritt 1 oder wie gewohnt in deiner IDE. Die Assets werden vor dem Speichern gesichert.</span></div>';
-      if (engOk && (!e.editorCmd || !e.buildScript)) body += '<div class="note block" style="margin-top:8px">' + I.err + '<span>' + (!e.editorCmd ? 'In diesem Engine-Ordner fehlt UnrealEditor-Cmd (Engine/Binaries). ' : '') + (!e.buildScript ? 'Das Build-Skript unter Engine/Build/BatchFiles fehlt.' : '') + '</span></div>';
-      if (st.commands.build || st.commands.resave) body += '<div style="margin-top:10px">' + (st.commands.build ? '<p class="bpx-cmd"><b>Schritt 1 führt aus:</b> ' + esc(st.commands.build) + '</p>' : '') + (st.commands.resave ? '<p class="bpx-cmd"><b>Schritt 2 führt aus:</b> ' + esc(st.commands.resave) + '</p>' : '') + '</div>';
+      body += '<div class="bpx-steps"><button class="btn" id="bpx-build"' + (engOk && e.buildScript && !b.running ? '' : ' disabled') + ('>' + T('1. Compile project') + '</button>') +
+        '<button class="btn primary" id="bpx-resave"' + (engOk && e.editorCmd && b.sel.size && !b.running ? '' : ' disabled') + ('>' + T('2. Resave assets (')) + b.sel.size + ')</button>' +
+        (b.running ? ('<button class="btn danger" id="bpx-cancel">' + T('Cancel') + '</button>') : '') +
+        '<label class="ck"><input type="checkbox" id="bpx-co"' + (b.autoCheckout ? ' checked' : '') + (b.running ? ' disabled' : '') + ('>' + T('Check out files automatically (Perforce, Plastic)') + '</label></div>') +
+        '<div class="note">' + I.warn + ('<span>' + T('Close the Unreal Editor first. Step 2 needs the compiled state with the new names – either through step 1 or as usual in your IDE. The assets are backed up before saving.') + '</span></div>');
+      if (engOk && (!e.editorCmd || !e.buildScript)) body += '<div class="note block" style="margin-top:8px">' + I.err + '<span>' + (!e.editorCmd ? (T('UnrealEditor-Cmd is missing in this engine folder (Engine/Binaries).') + ' ') : '') + (!e.buildScript ? T('The build script under Engine/Build/BatchFiles is missing.') : '') + '</span></div>';
+      if (st.commands.build || st.commands.resave) body += '<div style="margin-top:10px">' + (st.commands.build ? ('<p class="bpx-cmd"><b>' + T('Step 1 runs:') + '</b> ') + esc(st.commands.build) + '</p>' : '') + (st.commands.resave ? ('<p class="bpx-cmd"><b>' + T('Step 2 runs:') + '</b> ') + esc(st.commands.resave) + '</p>' : '') + '</div>';
     }
     if (b.log.length || b.running) body += '<pre class="bpx-log" id="bpx-log">' + esc(b.log.join('\n')) + (b.log.length ? '\n' : '') + '</pre>';
-    const m = openModal(head + '<div class="modal-body">' + body + '</div><div class="modal-foot"><span class="sp">' + (b.running ? (b.running === 'build' ? 'Kompiliert … das kann einige Minuten dauern.' : 'Unreal speichert die Assets …') : '') + '</span><button class="btn primary" data-x' + (b.running ? ' disabled' : '') + '>Schließen</button></div>');
+    const m = openModal(head + '<div class="modal-body">' + body + '</div><div class="modal-foot"><span class="sp">' + (b.running ? (b.running === 'build' ? T('Compiling … this can take a few minutes.') : T('Unreal is saving the assets …')) : '') + '</span><button class="btn primary" data-x' + (b.running ? ' disabled' : '') + ('>' + T('Close') + '</button></div>'));
     m.querySelectorAll('[data-x]').forEach((x) => { x.onclick = () => { if (!b.running) closeModal(); }; });
     const pre = $('#bpx-log', m); if (pre) pre.scrollTop = pre.scrollHeight;
     $('#bpx-pick', m).onclick = async () => {
@@ -911,16 +966,16 @@
     try {
       const r = await call('bpRun', { step, assets: Array.from(b.sel), autoCheckout: b.autoCheckout });
       bpSync(r.status);
-      if (r.ok) toast(step === 'build' ? 'Kompilieren abgeschlossen' : 'Assets neu gespeichert', 'ok');
-      else toast((step === 'build' ? 'Das Kompilieren' : 'Das Neu-Speichern') + ' ist fehlgeschlagen. Details stehen im Protokoll.', 'error');
+      if (r.ok) toast(step === 'build' ? T('Compilation finished') : T('Assets resaved'), 'ok');
+      else toast((step === 'build' ? T('Compiling') : T('Resaving')) + (' ' + T('failed. See the log for details.')), 'error');
     } catch (err) { fail(err); } finally { b.running = null; S.busy = false; b.sel = null; if (!$('#overlay').hidden) drawBp(); }
   }
 
-  // ------------------------------------------------------------ Symbolsuche
+  // ------------------------------------------------------------ symbol search
   function openPalette() {
     if (!S.project) return;
     const ov = $('#overlay');
-    ov.innerHTML = '<div class="modal palette"><input type="text" placeholder="Klasse, Funktion oder Variable suchen" spellcheck="false"><div class="list"></div></div>';
+    ov.innerHTML = ('<div class="modal palette"><input type="text" placeholder="' + T('Search for a class, function or variable') + '" spellcheck="false"><div class="list"></div></div>');
     ov.hidden = false;
     const inp = $('input', ov), list = $('.list', ov);
     const fileRel = new Map(S.project.files.map((f) => [f.id, f.rel]));
@@ -941,7 +996,7 @@
         res = scored.slice(0, 60).map((x) => x[2]);
       }
       cur = Math.min(cur, Math.max(0, res.length - 1));
-      list.innerHTML = res.map((s, i) => '<div class="row k-' + s.kind + (i === cur ? ' sel' : '') + '" data-i="' + i + '"><span class="kdot">' + KIND_LETTER[s.kind] + '</span><span class="nm">' + (s.owner ? '<span class="own">' + esc(s.owner) + '::</span>' : '') + esc(s.name) + '</span>' + (s.ue ? '<span class="uetag" style="margin-left:6px">U</span>' : '') + '<span class="where">' + esc(baseName(fileRel.get(s.fileId) || '')) + '</span></div>').join('') || '<div class="empty">Kein Symbol gefunden.</div>';
+      list.innerHTML = res.map((s, i) => '<div class="row k-' + s.kind + (i === cur ? ' sel' : '') + '" data-i="' + i + '"><span class="kdot">' + KIND_LETTER[s.kind] + '</span><span class="nm">' + (s.owner ? '<span class="own">' + esc(s.owner) + '::</span>' : '') + esc(s.name) + '</span>' + (s.ue ? '<span class="uetag" style="margin-left:6px">U</span>' : '') + '<span class="where">' + esc(baseName(fileRel.get(s.fileId) || '')) + '</span></div>').join('') || ('<div class="empty">' + T('No symbol found.') + '</div>');
       const sel = $('.row.sel', list); if (sel) sel.scrollIntoView({ block: 'nearest' });
     };
     const go = async (s) => { closeModal(); if (!s) return; await openFile(s.fileId); await selectAt(s.fileId, s.offset); if (S.an && S.an.symbol.declLine) scrollToLine(S.an.symbol.declFileId === s.fileId ? S.an.symbol.declLine : 1); };

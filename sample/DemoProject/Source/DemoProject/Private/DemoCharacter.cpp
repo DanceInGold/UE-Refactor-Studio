@@ -48,7 +48,7 @@ void ADemoCharacter::Attack(ADemoEnemy* Target)
 	Info.bIsCritical = bCritical;
 	Info.Instigator = this;
 
-	// Der Gegner hat eine eigene HealthComp
+	// The enemy has its own HealthComp
 	Target->HealthComp->ApplyDamage(Info);
 	OnAttackLanded(Target, Damage);
 	SetState(EDemoState::Fighting);

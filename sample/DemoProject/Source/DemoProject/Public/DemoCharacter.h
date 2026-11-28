@@ -9,7 +9,7 @@ class UHealthComponent;
 class UInputComponent;
 class ADemoEnemy;
 
-/** Spielbarer Charakter mit Lebenspunkten und Nahkampfangriff. */
+/** Playable character with hit points and a melee attack. */
 UCLASS(Blueprintable)
 class DEMOPROJECT_API ADemoCharacter : public ACharacter
 {
@@ -21,7 +21,7 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<UHealthComponent> HealthComp;
 
-	/** Grundschaden eines Angriffs. */
+	/** Base damage of an attack. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat")
 	float AttackDamage = 25.f;
 

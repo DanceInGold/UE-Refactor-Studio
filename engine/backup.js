@@ -1,7 +1,8 @@
 'use strict';
-// Backups: Vor jeder Änderung wird der komplette Quellordner (alle erfassten Quelldateien)
-// als Schnappschuss abgelegt. Wiederherstellen spielt diesen Stand zurück und entfernt
-// Dateien, die durch spätere Umbenennungen neu entstanden sind.
+// Backups: before every change the complete source folder (all scanned source files)
+// is stored as a snapshot. Restoring puts this state back and removes
+// files that were created by later renames.
+const { T } = require('./i18n');
 const fs = require('fs');
 const path = require('path');
 
@@ -23,7 +24,7 @@ class Backups {
       try {
         const m = JSON.parse(fs.readFileSync(path.join(this.dir, n, 'manifest.json'), 'utf8'));
         out.push(m);
-      } catch (e) { /* unvollständiger Ordner */ }
+      } catch (e) { /* incomplete folder */ }
     }
     out.sort((a, b) => (a.id < b.id ? 1 : -1));
     return out;
@@ -70,15 +71,15 @@ class Backups {
     fs.writeFileSync(file, JSON.stringify(m, null, 2));
   }
 
-  // Stellt den Stand des Backups wieder her. currentFiles: aktuelle Quelldateien (für das Sicherheits-Backup).
+  // Restores the state of a backup. currentFiles: current source files (for the safety backup).
   restore(id, currentFiles, opts) {
     const all = this.list();
     const target = all.find((m) => m.id === id);
-    if (!target) throw new Error('Backup nicht gefunden.');
+    if (!target) throw new Error(T('Backup not found.'));
     const root = target.root;
     const src = path.join(this.dir, id, 'src');
-    for (const rel of target.files) if (!fs.existsSync(path.join(src, rel))) throw new Error('Das Backup ist unvollständig: ' + rel + ' fehlt.');
-    // Assets, die nach diesem Stand vom Editor neu gespeichert wurden, gehören zum Zurücksetzen dazu
+    for (const rel of target.files) if (!fs.existsSync(path.join(src, rel))) throw new Error((T('The backup is incomplete:') + ' ') + rel + (' ' + T('is missing.')));
+    // Assets that the editor resaved after this state belong to the rollback as well
     const laterAssets = all.filter((m) => m.id > target.id && m.kind === 'assets' && m.root === root);
     const extraAbs = new Set(target.extra.map((e) => e.abs));
     for (const m of laterAssets) for (const e of m.extra) extraAbs.add(e.abs);
@@ -86,7 +87,7 @@ class Backups {
     if (!(opts && opts.noSafety)) {
       safety = this.create({
         root, files: currentFiles, extra: Array.from(extraAbs), kind: 'pre-restore',
-        label: 'Stand vor dem Wiederherstellen', detail: 'Automatisch angelegt, bevor „' + target.label + '“ wiederhergestellt wurde',
+        label: T('State before restoring'), detail: T('Created automatically before “') + target.label + T('” was restored'),
       });
     }
     const keep = new Set(target.files);
@@ -98,13 +99,13 @@ class Backups {
       fs.copyFileSync(path.join(src, rel), dst);
       restored++;
     }
-    // Dateien entfernen, die durch diese oder spätere Umbenennungen entstanden sind
+    // remove files that were created by this or later renames
     for (const m of all) {
       if (m.id < target.id || m.root !== root || m.kind === 'pre-restore') continue;
       for (const rel of m.created || []) {
         if (!safeRel(rel) || keep.has(rel)) continue;
         const abs = path.join(root, rel);
-        // Auf Dateisystemen ohne Groß-/Kleinschreibung nicht die eben wiederhergestellte Datei löschen
+        // on case-insensitive file systems, do not delete the file that was just restored
         const twin = target.files.find((f) => f.toLowerCase() === rel.toLowerCase());
         if (twin) continue;
         if (fs.existsSync(abs)) { fs.unlinkSync(abs); removed.push(rel); }
@@ -118,14 +119,14 @@ class Backups {
     };
     const assetSet = new Set();
     const note = (m) => { for (const e of m.extra) if (/\.(uasset|umap)$/i.test(e.abs)) assetSet.add(e.abs); };
-    for (const m of laterAssets) { putExtras(m); note(m); } // neueste zuerst, der älteste Stand gewinnt
+    for (const m of laterAssets) { putExtras(m); note(m); } // newest first, the oldest state wins
     putExtras(target);
     if (target.kind === 'assets') note(target);
     return { restored, removed, assets: assetSet.size, safetyId: safety ? safety.id : null, label: target.label };
   }
 
   remove(id) {
-    if (!/^[0-9-]+$/.test(id)) throw new Error('Ungültige Backup-ID.');
+    if (!/^[0-9-]+$/.test(id)) throw new Error(T('Invalid backup id.'));
     fs.rmSync(path.join(this.dir, id), { recursive: true, force: true });
   }
 }

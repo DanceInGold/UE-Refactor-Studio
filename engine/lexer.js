@@ -1,14 +1,14 @@
 'use strict';
-// C++-Lexer: zerlegt Quelltext in Tokens (Bezeichner, Zahlen, Strings, Zeichen, Satzzeichen)
-// und merkt sich Kommentare, Zeilenanfänge, #include- und #define-Stellen.
-// Tokens in Präprozessor-Direktiven und in #else-Zweigen werden markiert, damit der
-// Struktur-Parser sie überspringen kann, die Verwendungssuche sie aber trotzdem findet.
+// C++ lexer: splits source text into tokens (identifiers, numbers, strings, characters, punctuation)
+// and remembers comments, line starts, #include and #define positions.
+// Tokens inside preprocessor directives and #else branches are flagged so the
+// structure parser can skip them while the usage search still finds them.
 
 const T = { ID: 1, NUM: 2, STR: 3, CHR: 4, P: 5, PP: 6 };
-const F_PP = 1;        // Token gehört zu einer Präprozessor-Direktive
-const F_INACTIVE = 2;  // Token liegt in einem #else/#elif-Zweig (oder in #if 0)
-const F_INCLUDE = 4;   // Pfad eines #include
-const F_DEFNAME = 8;   // Name eines #define
+const F_PP = 1;        // token belongs to a preprocessor directive
+const F_INACTIVE = 2;  // token lies in an #else/#elif branch (or in #if 0)
+const F_INCLUDE = 4;   // path of an #include
+const F_DEFNAME = 8;   // name of a #define
 
 const STR_PREFIX = new Set(['L', 'u8', 'u', 'U', 'R', 'LR', 'u8R', 'uR', 'UR']);
 const TWO = new Set(['::', '->', '==', '!=', '<=', '>=', '&&', '||', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '++', '--']);
@@ -34,13 +34,13 @@ function lex(text) {
   const addLines = (from, to) => {
     for (let k = text.indexOf('\n', from); k >= 0 && k < to; k = text.indexOf('\n', k + 1)) lineStarts.push(k + 1);
   };
-  const readString = (s, q) => { // s zeigt auf das öffnende Anführungszeichen
+  const readString = (s, q) => { // s points at the opening quote
     let j = s + 1;
     while (j < n) {
       const c = text.charCodeAt(j);
       if (c === 92) { j += 2; continue; }
       if (c === q) return j + 1;
-      if (c === 10) return j; // nicht abgeschlossen
+      if (c === 10) return j; // unterminated
       j++;
     }
     return n;
@@ -157,7 +157,7 @@ function lex(text) {
   };
 }
 
-// Größter Index i mit arr[i] <= value (arr aufsteigend), sonst -1
+// Largest index i with arr[i] <= value (arr ascending), otherwise -1
 function lowerIndex(arr, value, stride) {
   stride = stride || 1;
   let lo = 0, hi = (arr.length / stride) - 1, res = -1;

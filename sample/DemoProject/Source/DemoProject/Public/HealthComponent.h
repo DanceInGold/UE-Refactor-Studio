@@ -5,7 +5,7 @@
 #include "DemoTypes.h"
 #include "HealthComponent.generated.h"
 
-/** Verwaltet Lebenspunkte, Regeneration und Tod eines Actors. */
+/** Manages hit points, regeneration and death of an actor. */
 UCLASS(ClassGroup = (Demo), meta = (BlueprintSpawnableComponent))
 class DEMOPROJECT_API UHealthComponent : public UActorComponent
 {
@@ -14,7 +14,7 @@ class DEMOPROJECT_API UHealthComponent : public UActorComponent
 public:
 	UHealthComponent();
 
-	/** Aktuelle Lebenspunkte. */
+	/** Current hit points. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, ReplicatedUsing = OnRep_Health, Category = "Health")
 	float Health = 100.f;
 

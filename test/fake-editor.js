@@ -1,7 +1,7 @@
 'use strict';
-// Stellvertreter für UnrealEditor-Cmd in den Tests: versteht "-run=ResavePackages -Package=…",
-// liest die Core Redirects aus der DefaultEngine.ini und speichert die Platzhalter-Assets mit den
-// neuen Namen. Damit lässt sich der Ablauf „Blueprints aktualisieren“ ohne Engine prüfen.
+// Stand-in for UnrealEditor-Cmd in the tests: understands "-run=ResavePackages -Package=…",
+// reads the core redirects from DefaultEngine.ini and saves the placeholder assets with the
+// new names. This lets the "Update Blueprints" flow be tested without an engine.
 const fs = require('fs');
 const path = require('path');
 const { readNameTable } = require('../engine/assets');
@@ -9,7 +9,7 @@ const { asset } = require('../sample/make-demo-assets');
 
 const args = process.argv.slice(2);
 const uproject = args.find((a) => /\.uproject$/i.test(a));
-if (!uproject || !args.includes('-run=ResavePackages')) { console.error('LogInit: Error: unerwartete Argumente'); process.exit(2); }
+if (!uproject || !args.includes('-run=ResavePackages')) { console.error('LogInit: Error: unexpected arguments'); process.exit(2); }
 const root = path.dirname(uproject);
 if (fs.existsSync(path.join(root, 'FAIL_RESAVE'))) { console.log('LogModuleManager: Warning: Module DemoProject is out of date'); process.exit(1); }
 const ini = fs.readFileSync(path.join(root, 'Config', 'DefaultEngine.ini'), 'utf8');
