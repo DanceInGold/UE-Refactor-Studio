@@ -98,6 +98,22 @@ jobs:
         if: matrix.name == 'mac' && needs.plan.outputs.package == 'true'
         shell: bash
         run: npx electron-builder --mac --publish never -c.mac.identity=- || npx electron-builder --mac --publish never -c.mac.identity=null
+      - name: Smoke test the packaged app (Windows)
+        if: matrix.name == 'windows' && needs.plan.outputs.package == 'true'
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $env:UERS_SMOKE_OUT = Join-Path $PWD 'smoke.txt'
+          $p = Start-Process -FilePath 'dist\win-unpacked\UE Refactor Studio.exe' -ArgumentList '--smoke-test' -Wait -PassThru
+          if (Test-Path $env:UERS_SMOKE_OUT) { Get-Content $env:UERS_SMOKE_OUT }
+          if ($p.ExitCode -ne 0) { throw "The packaged app failed its smoke test (exit code $($p.ExitCode))." }
+      - name: Smoke test the packaged app (macOS)
+        if: matrix.name == 'mac' && needs.plan.outputs.package == 'true'
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          codesign --verify --deep --strict --verbose=2 "dist/mac-arm64/UE Refactor Studio.app"
+          "dist/mac-arm64/UE Refactor Studio.app/Contents/MacOS/UE Refactor Studio" --smoke-test
       - uses: actions/upload-artifact@v4
         if: needs.plan.outputs.package == 'true'
         with:

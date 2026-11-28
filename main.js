@@ -99,8 +99,14 @@ function registerIpc() {
 }
 
 // CI smoke test: drives the real window once and reports through the exit code.
+// A packaged Windows app has no console, so the result line can also go to the file in UERS_SMOKE_OUT.
+function report(line) {
+  console.log(line);
+  if (process.env.UERS_SMOKE_OUT) { try { fs.writeFileSync(process.env.UERS_SMOKE_OUT, line + '\n'); } catch (e) { /* the exit code still tells */ } }
+}
+
 async function runSmokeTest() {
-  const timer = setTimeout(() => { console.error('SMOKE FAILED: timeout'); app.exit(1); }, 60000);
+  const timer = setTimeout(() => { report('SMOKE FAILED: timeout'); app.exit(1); }, 60000);
   try {
     const result = await win.webContents.executeJavaScript(`(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -118,11 +124,11 @@ async function runSmokeTest() {
     })()`);
     clearTimeout(timer);
     if (!(result.files > 0 && result.occurrences > 0)) throw new Error('unexpected result ' + JSON.stringify(result));
-    console.log('SMOKE OK ' + JSON.stringify(result));
+    report('SMOKE OK ' + JSON.stringify(Object.assign(result, { packaged: app.isPackaged, version: app.getVersion() })));
     app.exit(0);
   } catch (err) {
     clearTimeout(timer);
-    console.error('SMOKE FAILED: ' + (err && err.message ? err.message : err));
+    report('SMOKE FAILED: ' + (err && err.message ? err.message : err));
     app.exit(1);
   }
 }

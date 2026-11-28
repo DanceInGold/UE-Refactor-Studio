@@ -1,0 +1,57 @@
+name: Check the published 1.2.0 downloads (temporary)
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: arm64 dmg
+        timeout-minutes: 5
+        run: |
+          gh release download v1.2.0 -R "$GITHUB_REPOSITORY" -p '*mac-arm64.dmg' -D dl
+          hdiutil attach -nobrowse -readonly -mountpoint /tmp/uers dl/*arm64.dmg
+          ls /tmp/uers
+          mkdir -p /tmp/app && cp -R "/tmp/uers/UE Refactor Studio.app" /tmp/app/
+          codesign -dv --entitlements - "/tmp/app/UE Refactor Studio.app" || true
+          codesign --verify --deep --strict --verbose=2 "/tmp/app/UE Refactor Studio.app" || true
+          "/tmp/app/UE Refactor Studio.app/Contents/MacOS/UE Refactor Studio" --smoke-test
+      - name: x64 dmg (Rosetta)
+        if: always()
+        timeout-minutes: 5
+        run: |
+          gh release download v1.2.0 -R "$GITHUB_REPOSITORY" -p '*mac-x64.dmg' -D dl
+          hdiutil attach -nobrowse -readonly -mountpoint /tmp/uers64 dl/*x64.dmg
+          mkdir -p /tmp/app64 && cp -R "/tmp/uers64/UE Refactor Studio.app" /tmp/app64/
+          "/tmp/app64/UE Refactor Studio.app/Contents/MacOS/UE Refactor Studio" --smoke-test
+  windows:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Installer
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          gh release download v1.2.0 -R $env:GITHUB_REPOSITORY -p '*win-x64.exe' -D dl
+          $inst = (Get-ChildItem dl\*win-x64.exe)[0].FullName
+          $i = Start-Process -FilePath $inst -ArgumentList '/S','/currentuser','/D=C:\uers' -Wait -PassThru
+          "installer exit code $($i.ExitCode)"
+          Get-ChildItem C:\uers | Select-Object Name, Length
+          $p = Start-Process -FilePath 'C:\uers\UE Refactor Studio.exe' -ArgumentList '--smoke-test' -Wait -PassThru
+          "app exit code $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw 'installed app failed its smoke test' }
+      - name: Portable
+        if: always()
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          gh release download v1.2.0 -R $env:GITHUB_REPOSITORY -p '*portable.exe' -D dlp
+          $exe = (Get-ChildItem dlp\*portable.exe)[0].FullName
+          $p = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -Wait -PassThru
+          "portable exit code $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw 'portable app failed its smoke test' }
