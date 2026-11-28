@@ -154,7 +154,7 @@ test/                 Tests
 
 ### Releases
 
-Ein Tag `vX.Y.Z` baut in GitHub Actions den Windows-Installer, die portable `.exe` und die macOS-`.dmg`-Dateien und veröffentlicht sie als Release. Die Release-Notizen stammen aus `CHANGELOG.md`. Jeder Push führt außerdem die Tests und einen Smoke-Test der echten App unter Windows und macOS aus.
+Pro Version gibt es ein Release. Für ein neues: `version` in `package.json` erhöhen, in `CHANGELOG.md` einen Abschnitt `## X.Y.Z` ergänzen und nach `main` pushen. GitHub Actions baut dann den Windows-Installer, die portable `.exe` und die macOS-`.dmg`-Dateien und veröffentlicht sie als Release `vX.Y.Z`, mit dem Changelog-Abschnitt als Release-Notizen. Ein von Hand gepushter Tag `vX.Y.Z` funktioniert ebenfalls. Jeder Push führt außerdem die Tests und einen Smoke-Test der echten App unter Windows und macOS aus.
 
 ### Übersetzungen
 

@@ -152,7 +152,7 @@ test/                 tests
 
 ### Releases
 
-Pushing a tag `vX.Y.Z` builds the Windows installer, the portable `.exe` and the macOS `.dmg` files in GitHub Actions and publishes them as a release. The release notes are taken from `CHANGELOG.md`. Every push also runs the tests and a smoke test of the real app on Windows and macOS.
+There is one release per version. To publish a new one, raise `version` in `package.json`, add a `## X.Y.Z` section to `CHANGELOG.md` and push to `main`. GitHub Actions then builds the Windows installer, the portable `.exe` and the macOS `.dmg` files and publishes them as release `vX.Y.Z` with the changelog section as release notes. Pushing the tag `vX.Y.Z` by hand works as well. Every push also runs the tests and a smoke test of the real app on Windows and macOS.
 
 ### Translations
 

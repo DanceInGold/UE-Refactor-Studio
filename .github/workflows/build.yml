@@ -1,7 +1,9 @@
 name: Build and release
 
 # Every push runs the engine tests and a smoke test of the real app on Windows and macOS.
-# Pushing a tag like v1.2.0 additionally builds the installers and publishes them as a GitHub release.
+# One release per version: when main carries a version in package.json that has no release yet,
+# the installers are built and published as release v<version> (the tag is created on the way).
+# Pushing the tag v<version> by hand does the same.
 on:
   workflow_dispatch:
   pull_request:
@@ -12,7 +14,51 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      release: ${{ steps.plan.outputs.release }}
+      package: ${{ steps.plan.outputs.package }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Decide whether this run publishes a release
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag="v$version"
+          release=false
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REF" != "refs/tags/$tag" ]]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match the version in package.json ($version)."
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == push && ( "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == "refs/tags/$tag" ) ]]; then
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              echo "Release $tag exists already – nothing to publish."
+            elif ! grep -q "^## $version\b" CHANGELOG.md; then
+              echo "::error::CHANGELOG.md has no section for $version. Add one before releasing."
+              exit 1
+            else
+              release=true
+            fi
+          fi
+          package=$release
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then package=true; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "package=$package" >> "$GITHUB_OUTPUT"
+          echo "version $version, release: $release, package: $package"
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -23,7 +69,7 @@ jobs:
       - run: npm test
 
   app:
-    needs: test
+    needs: [plan, test]
     strategy:
       fail-fast: false
       matrix:
@@ -46,14 +92,14 @@ jobs:
         run: npx electron . --smoke-test
         timeout-minutes: 5
       - name: Package (Windows)
-        if: matrix.name == 'windows' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+        if: matrix.name == 'windows' && needs.plan.outputs.package == 'true'
         run: npm run dist:win
       - name: Package (macOS)
-        if: matrix.name == 'mac' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+        if: matrix.name == 'mac' && needs.plan.outputs.package == 'true'
         shell: bash
         run: npx electron-builder --mac --publish never -c.mac.identity=- || npx electron-builder --mac --publish never -c.mac.identity=null
       - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        if: needs.plan.outputs.package == 'true'
         with:
           name: ue-refactor-studio-${{ matrix.name }}
           path: |
@@ -62,8 +108,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: app
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [plan, app]
+    if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -72,12 +118,17 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Release notes for this version
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          awk -v v="$version" '$0 ~ "^## " v {found=1; next} found && /^## / {exit} found {print}' CHANGELOG.md > notes.md
+          awk -v v="$VERSION" '$0 == "## " v {found=1; next} found && /^## / {exit} found {print}' CHANGELOG.md > notes.md
           cat notes.md
+          ls -l dist
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.plan.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: UE Refactor Studio ${{ needs.plan.outputs.version }}
           files: dist/*
           body_path: notes.md
           fail_on_unmatched_files: true

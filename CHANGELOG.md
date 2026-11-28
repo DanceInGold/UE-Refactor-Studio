@@ -5,7 +5,7 @@
 - Rename source files: pick a file in the tree (pencil button), in the header of the code view or by clicking an `#include` line. Partner files with the same base name (`MyActor.h` / `MyActor.cpp`), every `#include` and the `.generated.h` include follow.
 - English and German user interface. The language follows the system and can be switched in the header bar.
 - Code, comments, tests and documentation are now in English; German lives in `engine/locales/de.json`.
-- Releases: every version tag builds the Windows installer, a portable `.exe` and macOS `.dmg` files and publishes them on GitHub.
+- Releases: every new version on `main` builds the Windows installer, a portable `.exe` and macOS `.dmg` files and publishes them on GitHub.
 - CI smoke test starts the real app on Windows and macOS.
 
 ## 1.1.0
