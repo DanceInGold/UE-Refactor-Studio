@@ -1,0 +1,40 @@
+{
+  "name": "ue-refactor-studio",
+  "productName": "UE Refactor Studio",
+  "version": "1.1.0",
+  "description": "Unreal-Engine-C++ projektweit umbenennen: Verwendungs-Vorschau, Blueprint-Erkennung, Core Redirects und Backups.",
+  "main": "main.js",
+  "author": "UE Refactor Studio",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/run-tests.js",
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac",
+    "sample:assets": "node sample/make-demo-assets.js"
+  },
+  "devDependencies": {
+    "electron": "^42.4.0",
+    "electron-builder": "^26.8.1"
+  },
+  "build": {
+    "appId": "studio.uerefactor.app",
+    "productName": "UE Refactor Studio",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "engine/**/*", "renderer/**/*", "package.json"],
+    "extraResources": [{ "from": "sample", "to": "sample", "filter": ["DemoProject/**/*"] }],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "icon": "build/icon.png",
+      "identity": "-",
+      "target": [{ "target": "dmg", "arch": ["arm64", "x64"] }, { "target": "zip", "arch": ["arm64", "x64"] }]
+    },
+    "win": {
+      "icon": "build/icon.png",
+      "target": [{ "target": "nsis", "arch": ["x64"] }, { "target": "portable", "arch": ["x64"] }]
+    },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "shortcutName": "UE Refactor Studio" },
+    "portable": { "artifactName": "UE-Refactor-Studio-${version}-portable.exe" }
+  }
+}

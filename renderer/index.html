@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="de" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UE Refactor Studio</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <header id="bar">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6" class="mark-bg"/><path d="M6.5 8.5h3.2c3.4 0 1.9 7 5.3 7h2.5" class="mark-wire"/><circle cx="6.5" cy="8.5" r="2.1" class="mark-a"/><circle cx="17.5" cy="15.5" r="2.1" class="mark-b"/></svg>
+      <span class="brand-name">UE Refactor Studio</span>
+    </div>
+    <button id="btn-folder" class="crumb" title="Anderen Ordner öffnen (Strg/⌘+O)"></button>
+    <button id="btn-search" class="searchbox" title="Symbol im Projekt suchen (Strg/⌘+P)">
+      <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
+      <span>Symbol suchen</span><kbd id="kbd-search">Strg P</kbd>
+    </button>
+    <div class="bar-actions">
+      <button id="btn-refresh" class="ghost" title="Dateien neu einlesen (F5)"><svg viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4"/><path d="M13.5 2.5V5H11"/></svg><span>Neu einlesen</span></button>
+      <button id="btn-undo" class="ghost" title="Letzte Umbenennung zurücknehmen"><svg viewBox="0 0 16 16"><path d="M5 3 2 6l3 3"/><path d="M2 6h7.5a4 4 0 0 1 0 8H6"/></svg><span>Rückgängig</span></button>
+      <button id="btn-bp" class="ghost" title="Neue Namen von Unreal fest in die Blueprints schreiben lassen"><svg viewBox="0 0 16 16"><rect x="1.8" y="3" width="5" height="4" rx="1"/><rect x="9.2" y="9" width="5" height="4" rx="1"/><path d="M6.8 5h1.6c1.6 0 .2 6 1.8 6"/></svg><span>Blueprints</span><b class="badge" id="bp-badge" hidden></b></button>
+      <button id="btn-backups" class="ghost" title="Backups anzeigen"><svg viewBox="0 0 16 16"><path d="M2.5 4.5h11v9h-11z"/><path d="M2.5 4.5 4 2h8l1.5 2.5"/><path d="M6 8h4"/></svg><span>Backups</span></button>
+      <button id="btn-theme" class="ghost icon" title="Hell/Dunkel umschalten"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/></svg></button>
+    </div>
+  </header>
+  <div id="progress" hidden><div class="progress-fill"></div><span class="progress-text"></span></div>
+
+  <main id="welcome" hidden></main>
+
+  <main id="work" hidden>
+    <aside id="side">
+      <section class="pane" id="pane-files">
+        <div class="pane-head"><h2>Dateien</h2><span class="count" id="file-count"></span></div>
+        <input id="file-filter" class="filter" type="search" placeholder="Dateien filtern" spellcheck="false">
+        <div id="tree" class="scroll" tabindex="0"></div>
+      </section>
+      <section class="pane" id="pane-outline">
+        <div class="pane-head"><h2>Gliederung</h2><span class="count" id="outline-file"></span></div>
+        <div id="outline" class="scroll" tabindex="0"></div>
+      </section>
+    </aside>
+    <div class="splitter" data-split="side"></div>
+    <section id="code">
+      <div id="code-head"></div>
+      <div id="code-body">
+        <div id="code-scroll" tabindex="0"><div id="code-sizer"><div id="code-window"></div></div></div>
+        <div id="rail"></div>
+        <div id="code-empty"></div>
+      </div>
+    </section>
+    <div class="splitter" data-split="insp"></div>
+    <aside id="insp">
+      <div id="insp-scroll" class="scroll"></div>
+      <div id="dock"></div>
+    </aside>
+  </main>
+
+  <footer id="status"></footer>
+</div>
+<div id="overlay" hidden></div>
+<div id="toasts"></div>
+<script src="app.js"></script>
+</body>
+</html>
