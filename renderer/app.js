@@ -15,7 +15,7 @@
     return t;
   };
   const locale = () => (LANG === 'de' ? 'de-DE' : 'en-GB');
-  const KIND_LETTER = { class: 'C', struct: 'S', interface: 'I', enum: 'E', enumValue: 'e', function: 'f', freeFunction: 'f', variable: 'v', global: 'v', delegate: 'D', macro: '#', param: 'p', local: 'l', namespace: 'N', typedef: 'T', unknown: '?', value: '"', file: 'F' };
+  const KIND_LETTER = { class: 'C', struct: 'S', interface: 'I', enum: 'E', enumValue: 'e', function: 'f', freeFunction: 'f', variable: 'v', global: 'v', delegate: 'D', macro: '#', param: 'p', local: 'l', namespace: 'N', typedef: 'T', unknown: '?', value: '"', file: 'F', module: 'M' };
   const LEVEL = { certain: 'Certain', likely: 'Likely', possible: 'Possible', excluded: 'Not affected' };
   const VERDICT = { certain: 'Almost certain', likely: 'Likely', possible: 'Possible', clear: 'Not found', none: 'None', pending: 'Unchecked' };
   const I = {
@@ -241,7 +241,7 @@
       renderShell(); renderTree(); renderOutline(); renderCodeHead(); renderInspector(); renderDock();
       $('#code-empty').hidden = false;
       $('#code-empty').innerHTML = sum.files.length ? T('Select a file on the left') : (T('No .h or .cpp files were found in this folder.') + '<br>' + T('Folders such as Intermediate, Binaries, Saved and ThirdParty are skipped.'));
-      const first = sum.files.find((f) => f.header) || sum.files[0];
+      const first = firstFile(sum);
       if (first) openFile(first.id);
     } catch (e) { onProgress(null); fail(e); }
   }
@@ -270,6 +270,12 @@
     } catch (e) { if (loud) fail(e); }
   }
 
+  // The file shown after opening a folder: the first header that declares a class, so there is something to click
+  function firstFile(sum) {
+    const withClass = new Set(sum.symbols.filter((x) => x.kind === 'class' || x.kind === 'struct').map((x) => x.fileId));
+    return sum.files.find((f) => f.header && withClass.has(f.id)) || sum.files.find((f) => f.header) || sum.files[0];
+  }
+
   // ------------------------------------------------------------ file tree
   function buildTree(files) {
     const root = { dirs: new Map(), files: [], path: '' };
@@ -289,12 +295,16 @@
     const files = S.fileFilter ? p.files.filter((f) => f.rel.toLowerCase().includes(S.fileFilter)) : p.files;
     $('#file-count').textContent = S.fileFilter ? files.length + (' ' + T('of') + ' ') + p.files.length : String(p.files.length);
     const out = [];
+    // module folders (the ones with a .Build.cs) keep a row of their own and can be renamed
+    const modByRel = new Map((p.modules || []).filter((m) => m.inRoot && m.rel).map((m) => [m.rel, m]));
     const walk = (node, depth) => {
       const dirs = Array.from(node.dirs.entries()).sort((a, b) => a[0].localeCompare(b[0]));
       for (let [name, d] of dirs) {
-        while (d.dirs.size === 1 && d.files.length === 0) { const [n2, d2] = d.dirs.entries().next().value; name += '/' + n2; d = d2; }
+        while (d.dirs.size === 1 && d.files.length === 0 && !modByRel.has(d.path)) { const [n2, d2] = d.dirs.entries().next().value; name += '/' + n2; d = d2; }
         const open = S.fileFilter ? true : !S.collapsed.has(d.path);
-        out.push('<div class="row dir' + (open ? ' open' : '') + '" data-dir="' + esc(d.path) + '" style="padding-left:' + (8 + depth * 13) + 'px">' + I.chev + '<span class="nm">' + esc(name) + '</span></div>');
+        const mod = modByRel.get(d.path);
+        out.push('<div class="row dir' + (open ? ' open' : '') + (mod ? ' mod' : '') + (mod && S.an && S.an.symbol.id === 'mod:' + mod.name ? ' active' : '') + '" data-dir="' + esc(d.path) + '" style="padding-left:' + (8 + depth * 13) + 'px">' + I.chev + '<span class="nm">' + esc(name) + '</span>' +
+          (mod ? '<span class="modtag" title="' + T('Module – shown in the Unreal Editor under “C++ Classes”') + '">' + T('Module') + '</span><button class="rowbtn" data-renmod="' + esc(mod.name) + '" title="' + T('Rename module') + '">' + I.pen + '</button>' : '') + '</div>');
         if (open) walk(d, depth + 1);
       }
       for (const f of node.files.slice().sort((a, b) => baseName(a.rel).localeCompare(baseName(b.rel)))) {
@@ -309,7 +319,8 @@
 
   function onTreeClick(e) {
     const row = e.target.closest('.row'); if (!row) return;
-    if (row.dataset.dir !== undefined) { const d = row.dataset.dir; if (S.collapsed.has(d)) S.collapsed.delete(d); else S.collapsed.add(d); renderTree(); }
+    if (e.target.closest('[data-renmod]')) renameModule(e.target.closest('[data-renmod]').dataset.renmod);
+    else if (row.dataset.dir !== undefined) { const d = row.dataset.dir; if (S.collapsed.has(d)) S.collapsed.delete(d); else S.collapsed.add(d); renderTree(); }
     else if (e.target.closest('[data-rename]')) renameFile(+row.dataset.file);
     else if (row.dataset.file) openFile(+row.dataset.file);
   }
@@ -322,6 +333,17 @@
       if (!a) return;
       setAnalysis(a);
       const inp = $('#dock .name-input'); if (inp) inp.focus();
+    } catch (e) { fail(e); }
+  }
+
+  // Select a module (the folder with the .Build.cs) as the thing to rename
+  async function renameModule(name) {
+    try {
+      const a = await call('symbolForModule', { name });
+      if (!a) return;
+      if (a.symbol.declFileId !== null) await openFile(a.symbol.declFileId, { line: a.symbol.declLine });
+      setAnalysis(a); renderTree();
+      const inp = $('#dock .name-input'); if (inp && !inp.disabled) inp.focus();
     } catch (e) { fail(e); }
   }
 
@@ -379,16 +401,16 @@
     const f = S.file;
     if (!f) { $('#code-head').innerHTML = ('<span class="path">' + T('No file open') + '</span>'); return; }
     const here = S.an ? S.an.occurrences.filter((o) => o.fileId === f.id && o.level !== 'excluded').length : 0;
-    $('#code-head').innerHTML = '<b>' + esc(baseName(f.rel)) + '</b><button class="ghost icon" id="ch-rename" title="' + T('Rename file') + '">' + I.pen + '</button><span class="path">' + esc(dirName(f.rel)) + '</span>' +
-      '<span class="hint">' + (S.an ? plural(here, T('occurrence'), T('occurrences')) + (' ' + T('in this file')) : T('Click a name to see where it is used')) + '</span>';
-    $('#ch-rename').onclick = () => renameFile(f.id);
+    $('#code-head').innerHTML = '<b>' + esc(baseName(f.rel)) + '</b>' + (f.aux ? '' : '<button class="ghost icon" id="ch-rename" title="' + T('Rename file') + '">' + I.pen + '</button>') + '<span class="path">' + esc(dirName(f.rel)) + '</span>' +
+      '<span class="hint">' + (S.an ? plural(here, T('occurrence'), T('occurrences')) + (' ' + T('in this file')) : f.aux ? '' : T('Click a name to see where it is used')) + '</span>';
+    if ($('#ch-rename')) $('#ch-rename').onclick = () => renameFile(f.id);
   }
 
   function indexOccs() {
     const map = new Map(); const f = S.file;
     if (f && S.an) {
       for (const o of S.an.occurrences) {
-        if (o.fileId !== f.id || o.category === 'file') continue;
+        if (o.fileId !== f.id || o.category === 'file' || o.category === 'dir') continue;
         const l = o.line - 1;
         if (!map.has(l)) map.set(l, []);
         map.get(l).push(o);
@@ -527,6 +549,7 @@
     if (s.ue) h += '<div class="chips"><span class="chip um">' + esc(s.ue.macro) + '</span>' + s.ue.specs.concat(s.ue.meta).map((x) => '<span class="chip' + (/^Blueprint/.test(x) ? ' bp' : '') + '">' + esc(x) + '</span>').join('') + '</div>';
     for (const n of s.notes) h += '<div class="note">' + I.info + '<span>' + esc(n) + '</span></div>';
     if (s.block) h += '<div class="note block">' + I.err + '<span>' + esc(s.block) + '</span></div>';
+    if (s.block && s.parentDir) h += '<button class="btn" data-act="openparent" style="margin-top:8px">' + I.folder + ' ' + T('Open the folder above') + '</button>';
     h += '</div></div>';
     h += '<div class="tally">' +
       '<div><b>' + c.certain + ('</b><span><i class="pin certain"></i>' + T('Certain') + '</span></div>') +
@@ -562,7 +585,7 @@
     const a = S.an, f = S.filters;
     return a.occurrences.filter((o) => {
       if (o.category === 'include') return S.opts.renameFiles && !!a.fileRename;
-      if (o.category === 'file') return true;
+      if (o.category === 'file' || o.category === 'dir') return true;
       if (o.category === 'string') return f.string;
       if (o.category === 'comment') return f.comment;
       return f[o.level];
@@ -613,7 +636,7 @@
           const a0 = Math.max(0, o.col - lead), a1 = a0 + (o.end - o.start), t = lt.trim();
           const cut = a0 > 26 ? a0 - 16 : 0;
           const snip = (cut ? '…' : '') + esc(t.slice(cut, a0)) + '<mark>' + esc(t.slice(a0, a1)) + '</mark>' + esc(t.slice(a1, a1 + 120));
-          const dis = o.level === 'excluded' || o.category === 'include' || blocked;
+          const dis = o.level === 'excluded' || o.category === 'include' || blocked || o.locked;
           h += '<div class="oc-row ' + o.level + (S.curOcc === o.id ? ' cur' : '') + '" data-act="occ" data-id="' + o.id + '">' +
             '<input type="checkbox" data-act="check" data-id="' + o.id + '"' + (o.level !== 'excluded' && isSelected(o) ? ' checked' : '') + (dis ? ' disabled' : '') + '>' +
             '<i class="pin ' + o.level + '" title="' + T(LEVEL[o.level]) + '"></i><span class="lnno">' + o.line + '</span>' +
@@ -636,6 +659,7 @@
     const act = t.dataset.act;
     if (act === 'decl') { const s = S.an.symbol; if (s.declFileId !== null) openFile(s.declFileId, { line: s.declLine }); }
     else if (act === 'assets') runAssets();
+    else if (act === 'openparent') openFolder(S.an.symbol.parentDir);
     else if (act === 'filter') { S.filters[t.dataset.key] = !S.filters[t.dataset.key]; S.groupsOpen = null; renderOccs(); }
     else if (act === 'more') { S.shown += 400; renderOccs(); }
     else if (act === 'group') { if (e.target.tagName === 'INPUT') return; const id = +t.dataset.file; if (S.groupsOpen.has(id)) S.groupsOpen.delete(id); else S.groupsOpen.add(id); renderOccs(); }
@@ -651,7 +675,7 @@
   function onInspChange(e) {
     const t = e.target; if (!S.an || t.tagName !== 'INPUT') return;
     const act = t.dataset.act, a = S.an;
-    const setAll = (arr, on) => arr.forEach((o) => { if (on) S.sel.add(o.id); else S.sel.delete(o.id); });
+    const setAll = (arr, on) => arr.forEach((o) => { if (o.locked) return; if (on) S.sel.add(o.id); else S.sel.delete(o.id); });
     if (act === 'check') { if (t.checked) S.sel.add(t.dataset.id); else S.sel.delete(t.dataset.id); }
     else if (act === 'groupcheck') setAll(visibleOccs().filter((o) => o.fileId === +t.dataset.file && o.level !== 'excluded' && o.category !== 'include'), t.checked);
     else if (act === 'bulk') {
@@ -674,9 +698,9 @@
     const a = S.an, dock = $('#dock');
     if (!a) { dock.innerHTML = ''; return; }
     const blocked = !!a.symbol.block;
-    const isVal = a.symbol.isValue, isFile = a.symbol.isFile;
-    dock.innerHTML = '<div class="dock-label"><span>' + (isFile ? (T('New name for the file') + ' <b>') + esc(a.symbol.name) + '</b>' : isVal ? (T('New value for') + ' <b>') + (a.symbol.valueKey ? esc(a.symbol.valueKey) + ' ' : '') + T('“') + esc(a.symbol.name) + (T('”') + '</b>') : (T('New name for') + ' <b>') + esc(a.symbol.name) + '</b>') + '</span><span id="dock-count"></span></div>' +
-      '<div class="dock-row"><input class="name-input" spellcheck="false" autocomplete="off" placeholder="' + (blocked ? T('Renaming not possible') : isFile ? T('Enter a new file name') : isVal ? T('Enter a new value') : T('Enter a new name')) + '" value="' + esc(S.newName) + '"' + (blocked ? ' disabled' : '') + '>' +
+    const isVal = a.symbol.isValue, isFile = a.symbol.isFile, isMod = a.symbol.isModule;
+    dock.innerHTML = '<div class="dock-label"><span>' + (isMod ? (T('New name for the module') + ' <b>') + esc(a.symbol.name) + '</b>' : isFile ? (T('New name for the file') + ' <b>') + esc(a.symbol.name) + '</b>' : isVal ? (T('New value for') + ' <b>') + (a.symbol.valueKey ? esc(a.symbol.valueKey) + ' ' : '') + T('“') + esc(a.symbol.name) + (T('”') + '</b>') : (T('New name for') + ' <b>') + esc(a.symbol.name) + '</b>') + '</span><span id="dock-count"></span></div>' +
+      '<div class="dock-row"><input class="name-input" spellcheck="false" autocomplete="off" placeholder="' + (blocked ? T('Renaming not possible') : isMod ? T('Enter a new module name') : isFile ? T('Enter a new file name') : isVal ? T('Enter a new value') : T('Enter a new name')) + '" value="' + esc(S.newName) + '"' + (blocked ? ' disabled' : '') + '>' +
       ('<button class="btn primary" id="dock-go" disabled>' + T('Review changes') + '</button></div><div class="msgs" id="dock-msgs"></div><div class="opts" id="dock-opts"></div>');
     const inp = $('.name-input', dock);
     inp.oninput = () => { S.newName = isVal ? inp.value : inp.value.trim(); S.val = null; updateDock(); validateSoon(); };
@@ -717,7 +741,7 @@
         if (m.quiet) continue;
         h += '<div class="msg ' + m.level + '">' + (m.level === 'error' ? I.err : m.level === 'warn' ? I.warn : I.info) + '<span>' + esc(m.text) + '</span></div>';
       }
-      if (S.val.ok && !S.val.messages.length) h += '<div class="msg ok">' + I.ok + '<span>' + (a.symbol.isValue ? T('The value can be used as it is.') : a.symbol.isFile ? T('The file name is valid and still free.') : T('The name is valid and still free.')) + '</span></div>';
+      if (S.val.ok && !S.val.messages.length) h += '<div class="msg ok">' + I.ok + '<span>' + (a.symbol.isValue ? T('The value can be used as it is.') : a.symbol.isFile ? T('The file name is valid and still free.') : a.symbol.isModule ? T('The module name is valid and still free.') : T('The name is valid and still free.')) + '</span></div>';
     }
     msgs.innerHTML = h;
     const bad = !!(S.val && !S.val.ok && S.newName && !S.val.messages.every((m) => m.quiet));
@@ -765,6 +789,7 @@
     const skipped = a.occurrences.filter((o) => o.category === 'code' && o.level !== 'excluded' && !S.sel.has(o.id)).length;
     let body = '';
     for (const p of pv.problems) body += '<div class="callout warn">' + I.warn + '<div><b>' + esc(p) + '</b></div></div>';
+    for (const d of pv.dirRenames || []) body += '<div class="callout">' + I.folder + ('<div><b>' + T('Folder') + '</b> <code>') + esc(d.fromRel) + ('/</code> ' + T('becomes') + ' <code>') + esc(d.toRel) + ('/</code>. ' + T('Everything inside moves along; other programs must not have files from it open.') + '</div></div>');
     if (pv.redirect) body += '<div class="callout">' + I.info + ('<div><b>' + T('Core redirect') + '</b> ' + T('goes into') + ' ') + esc(a.redirect.iniRel || pv.redirect.iniPath) + (' ' + T('so that Blueprints and stored values find the symbol under its new name.') + '<span class="redirect">') + esc(pv.redirect.line) + '</span>' + (pv.redirect.note ? '<span style="display:block;margin-top:3px">' + esc(pv.redirect.note) + '</span>' : '') + '</div></div>';
     else if (a.redirect && S.val && S.val.redirectLine) body += '<div class="callout warn">' + I.warn + ('<div><b>' + T('No core redirect.') + '</b> ' + T('The symbol is visible to Unreal. If assets use it, add this line under [CoreRedirects] in DefaultEngine.ini:') + '<span class="redirect">') + esc(S.val.redirectLine) + '</span></div></div>';
     if (skipped) body += '<div class="callout warn">' + I.warn + '<div><b>' + plural(skipped, T('occurrence is'), T('occurrences are')) + (' ' + T('not selected') + '</b> ' + T('and will keep the old name. If they do refer to this symbol after all, the compiler will report an error there.') + '</div></div>');
@@ -781,7 +806,7 @@
     }
     const m = openModal(
       '<div class="modal-head"><div><h2><code>' + esc(pv.oldName) + ('</code><span class="arrow">' + T('becomes') + '</span><code>') + esc(pv.newName) + '</code></h2>' +
-      '<p>' + plural(pv.count, T('place'), T('places')) + ' in ' + plural(pv.fileCount, T('file'), T('files')) + (pv.fileRenames.length ? ', ' + plural(pv.fileRenames.length, T('file will be'), T('files will be')) + (' ' + T('renamed')) : '') + (T('. Nothing has been changed yet.') + '</p></div>') +
+      '<p>' + plural(pv.count, T('place'), T('places')) + ' in ' + plural(pv.fileCount, T('file'), T('files')) + (pv.fileRenames.length ? ', ' + plural(pv.fileRenames.length, T('file will be'), T('files will be')) + (' ' + T('renamed')) : '') + ((pv.dirRenames || []).length ? T(', the module folder will be renamed') : '') + (T('. Nothing has been changed yet.') + '</p></div>') +
       ('<button class="ghost icon x" data-x title="' + T('Close') + '">') + I.x + '</button></div>' +
       '<div class="modal-body">' + body + '</div>' +
       ('<div class="modal-foot"><span class="sp">' + T('A backup of all') + ' ') + S.project.stats.files + (' ' + T('source files is created first.') + '</span><button class="btn" data-x>' + T('Cancel') + '</button><button class="btn primary" id="pv-apply"') + (pv.problems.length ? ' disabled' : '') + ('>' + T('Create backup and rename') + '</button></div>'));
@@ -801,12 +826,18 @@
       S.project = r.summary; await loadLastBackup(); renderShell(); renderTree();
       // find the open file again (also after a file rename)
       let target = S.project.files.find((f) => f.rel === oldRel);
+      if (!target && oldRel) { // the file sits in a folder that was renamed
+        const d = (r.movedDirs || []).find((x) => oldRel.startsWith(x.fromRel + '/'));
+        if (d) target = S.project.files.find((f) => f.rel === d.toRel + oldRel.slice(d.fromRel.length));
+      }
       if (!target && r.renamedTo.length && oldRel) target = S.project.files.find((f) => r.renamedTo.includes(f.rel) && f.rel.split('.').pop() === oldRel.split('.').pop());
       const newId = r.newSymbolId || guessId(a.symbol, r.newName);
       S.an = null; S.newName = ''; S.val = null;
       if (target) await openFile(target.id, { reload: true, keepScroll: true }); else { S.file = null; renderCodeHead(); renderOutline(); $('#code-empty').hidden = false; }
       let na = null;
       try { if (newId) na = await call('analyze', { symbolId: newId }); } catch (e) { na = null; }
+      // a module rename had the Build.cs open: show it under its new name
+      if (!target && na && na.symbol.isModule && na.symbol.declFileId !== null) await openFile(na.symbol.declFileId, { line: na.symbol.declLine });
       setAnalysis(na);
       showResult(r);
     } catch (e) {
@@ -825,7 +856,7 @@
 
   function showResult(r) {
     const m = openModal(
-      ('<div class="modal-head"><div><h2>' + T('Renamed') + '</h2><p>') + plural(r.count, T('place'), T('places')) + ' in ' + plural(r.files, T('file'), T('files')) + (' ' + T('changed')) + (r.renamed ? ', ' + plural(r.renamed, T('file'), T('files')) + (' ' + T('renamed')) : '') + (r.redirect && r.redirect.changed ? T(', core redirect added') : '') + '.</p></div>' +
+      ('<div class="modal-head"><div><h2>' + T('Renamed') + '</h2><p>') + plural(r.count, T('place'), T('places')) + ' in ' + plural(r.files, T('file'), T('files')) + (' ' + T('changed')) + (r.renamed ? ', ' + plural(r.renamed, T('file'), T('files')) + (' ' + T('renamed')) : '') + (r.folders ? T(', folder renamed') : '') + (r.redirect && r.redirect.changed ? T(', core redirect added') : '') + '.</p></div>' +
       ('<button class="ghost icon x" data-x title="' + T('Close') + '">') + I.x + '</button></div>' +
       '<div class="modal-body result"><div class="big">' + esc(r.label) + '</div><ul>' + r.hints.map((h) => '<li>' + esc(h) + '</li>').join('') + '</ul></div>' +
       ('<div class="modal-foot"><span class="sp">' + T('A backup of the previous state has been created.') + '</span>') + (r.assetHits ? ('<button class="btn" id="rs-bp">' + T('Update Blueprints') + '</button>') : '') + ('<button class="btn" id="rs-undo">' + T('Undo') + '</button><button class="btn primary" data-x>' + T('Done') + '</button></div>'), 'narrow');
@@ -844,7 +875,7 @@
       const keep = S.file ? S.project.files.find((f) => f.rel === S.file.rel) : null;
       S.an = null; S.newName = ''; S.val = null;
       if (keep) await openFile(keep.id, { reload: true, keepScroll: true });
-      else { S.file = null; renderCodeHead(); renderOutline(); $('#code-window').innerHTML = ''; $('#code-empty').hidden = false; const first = S.project.files.find((f) => f.header) || S.project.files[0]; if (first) await openFile(first.id); }
+      else { S.file = null; renderCodeHead(); renderOutline(); $('#code-window').innerHTML = ''; $('#code-empty').hidden = false; const first = firstFile(S.project); if (first) await openFile(first.id); }
       setAnalysis(null);
       toast((T('Restored:') + ' ') + r.label + ' (' + plural(r.restored, T('file'), T('files')) + (r.removed.length ? ', ' + r.removed.length + (' ' + T('removed')) : '') + (r.assets ? ', ' + plural(r.assets, T('asset'), T('assets')) + (' ' + T('reset')) : '') + T('). The previous state is available as a backup too.'), 'ok', 7000);
     } catch (e) { S.busy = false; fail(e); }
@@ -996,10 +1027,10 @@
         res = scored.slice(0, 60).map((x) => x[2]);
       }
       cur = Math.min(cur, Math.max(0, res.length - 1));
-      list.innerHTML = res.map((s, i) => '<div class="row k-' + s.kind + (i === cur ? ' sel' : '') + '" data-i="' + i + '"><span class="kdot">' + KIND_LETTER[s.kind] + '</span><span class="nm">' + (s.owner ? '<span class="own">' + esc(s.owner) + '::</span>' : '') + esc(s.name) + '</span>' + (s.ue ? '<span class="uetag" style="margin-left:6px">U</span>' : '') + '<span class="where">' + esc(baseName(fileRel.get(s.fileId) || '')) + '</span></div>').join('') || ('<div class="empty">' + T('No symbol found.') + '</div>');
+      list.innerHTML = res.map((s, i) => '<div class="row k-' + s.kind + (i === cur ? ' sel' : '') + '" data-i="' + i + '"><span class="kdot">' + KIND_LETTER[s.kind] + '</span><span class="nm">' + (s.owner ? '<span class="own">' + esc(s.owner) + '::</span>' : '') + esc(s.name) + '</span>' + (s.ue ? '<span class="uetag" style="margin-left:6px">U</span>' : '') + '<span class="where">' + esc(s.kind === 'module' ? T('Module') : baseName(fileRel.get(s.fileId) || '')) + '</span></div>').join('') || ('<div class="empty">' + T('No symbol found.') + '</div>');
       const sel = $('.row.sel', list); if (sel) sel.scrollIntoView({ block: 'nearest' });
     };
-    const go = async (s) => { closeModal(); if (!s) return; await openFile(s.fileId); await selectAt(s.fileId, s.offset); if (S.an && S.an.symbol.declLine) scrollToLine(S.an.symbol.declFileId === s.fileId ? S.an.symbol.declLine : 1); };
+    const go = async (s) => { closeModal(); if (!s) return; if (s.kind === 'module') return renameModule(s.name); await openFile(s.fileId); await selectAt(s.fileId, s.offset); if (S.an && S.an.symbol.declLine) scrollToLine(S.an.symbol.declFileId === s.fileId ? S.an.symbol.declLine : 1); };
     inp.oninput = () => { cur = 0; draw(); };
     inp.onkeydown = (e) => {
       if (e.key === 'ArrowDown') { cur = Math.min(res.length - 1, cur + 1); draw(); e.preventDefault(); }

@@ -154,12 +154,14 @@ class AssetIndex {
       } else continue;
       let level = 'low';
       const evidence = [];
-      if (nameHit) evidence.push(T('Name “') + (q.names[names.indexOf(nameHit)]) + T('”'));
+      if (nameHit && q.exact) evidence.push(T('Script path') + ' ' + q.names[names.indexOf(nameHit)]);
+      else if (nameHit) evidence.push(T('Name “') + (q.names[names.indexOf(nameHit)]) + T('”'));
       else evidence.push(T('Name “') + (q.weak[weak.indexOf(weakHit)]) + T('” (without enum context)'));
       if (ownerHit) evidence.push(T('Class “') + q.owners[owners.indexOf(ownerHit)] + T('”'));
       if (scriptHit) evidence.push((T('Module') + ' ') + q.script);
-      if (a.raw) { level = ownerHit && scriptHit ? 'medium' : 'low'; evidence.push(T('raw text search only')); }
+      if (a.raw) { level = q.exact || (ownerHit && scriptHit) ? 'medium' : 'low'; evidence.push(T('raw text search only')); }
       else if (!nameHit) level = scriptHit ? 'medium' : 'low';
+      else if (q.exact) level = 'high'; // the name is a full script path, nothing else can be meant
       else if (typeQuery) level = scriptHit ? 'high' : (nameHit.length >= 8 ? 'medium' : 'low');
       else if (ownerHit && (scriptHit || !script)) level = 'high';
       else if (ownerHit || scriptHit) level = 'medium';

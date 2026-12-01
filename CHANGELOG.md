@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+
+- Rename a module (the folder below `Source`, shown in the editor under "C++ Classes"): the folder, `<Name>.Build.cs` with its rules class, the `<NAME>_API` macro, `IMPLEMENT_…_MODULE`, the module entry in the `.uproject` / `.uplugin`, `*.Target.cs`, dependencies of other modules, include paths and every `/Script/<Name>` path in code and `.ini` files change together. A package redirect keeps Blueprints loading.
+- Select a module with the pencil button on its folder in the tree, by clicking its `…_API` macro or through the symbol search.
+- Build rules (`*.Build.cs`, `*.Target.cs`) are part of every backup. Restoring moves renamed folders back.
+- Fixed: redoing an undone file rename (restoring the automatic "state before restoring" backup) left the old files next to the renamed ones.
+- The sample project has a module file, build targets and a game mode setting to try this on.
+
 ## 1.2.0
 
 - Rename source files: pick a file in the tree (pencil button), in the header of the code view or by clicking an `#include` line. Partner files with the same base name (`MyActor.h` / `MyActor.cpp`), every `#include` and the `.generated.h` include follow.

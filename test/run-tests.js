@@ -46,9 +46,9 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
 
   await test('Scan folder: files, project root, module', async () => {
     const env = fresh(); const s = await env.api.openProject({ root: env.src });
-    assert.strictEqual(s.files.length, 14);
+    assert.strictEqual(s.files.length, 16);
     assert.strictEqual(s.name, 'DemoProject');
-    assert.deepStrictEqual(s.modules, ['DemoProject']);
+    assert.deepStrictEqual(s.modules, [{ name: 'DemoProject', rel: 'DemoProject', inRoot: true }]);
     assert.strictEqual(s.contentDirs.length, 1);
     assert.ok(s.backupDir.includes(path.join('Saved', 'UERefactorStudio')));
     assert.ok(!s.backupDir.startsWith(env.src), 'backups must not live inside the Source folder');
@@ -173,9 +173,9 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     // Backup
     const list = await env.api.listBackups();
     assert.strictEqual(list.items.length, 1);
-    assert.strictEqual(list.items[0].files, 14);
+    assert.strictEqual(list.items[0].files, 19, '16 sources, the Build.cs and two Target.cs');
     const rs = await env.api.restoreBackup({ id: r.backupId });
-    assert.strictEqual(rs.restored, 14);
+    assert.strictEqual(rs.restored, 19);
     assert.strictEqual(read(env.src, 'DemoProject/Private/HealthComponent.cpp'), before.cpp);
     assert.strictEqual(read(env.src, 'DemoProject/Private/DemoTurret.cpp'), before.turret);
     assert.strictEqual(read(env.root, 'Config/DefaultEngine.ini'), before.ini);
@@ -217,7 +217,7 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.ok(read(env.src, 'DemoProject/Public/DemoEnemy.h').includes('public ADemoHero, public IInteractable'));
     assert.ok(read(env.src, 'DemoProject/Private/DemoGameMode.cpp').includes('GET_MEMBER_NAME_CHECKED(ADemoHero, AttackDamage)'));
     assert.ok(read(env.root, 'Config/DefaultEngine.ini').includes('+ClassRedirects=(OldName="/Script/DemoProject.DemoCharacter",NewName="/Script/DemoProject.DemoHero")'));
-    assert.strictEqual(r.summary.files.length, 14);
+    assert.strictEqual(r.summary.files.length, 16);
     await env.api.restoreBackup({ id: r.backupId });
     assert.ok(fs.existsSync(path.join(env.src, 'DemoProject/Public/DemoCharacter.h')));
     assert.ok(!fs.existsSync(path.join(env.src, 'DemoProject/Public/DemoHero.h')), 'renamed file is removed on restore');
@@ -586,6 +586,213 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     await env.api.restoreBackup({ id: r.backupId });
     assert.ok(fs.existsSync(path.join(env.src, 'DemoProject/Public/HealthComponent.h')) && fs.existsSync(path.join(env.src, 'DemoProject/Private/DemoTurret.cpp')));
     assert.ok(!fs.existsSync(path.join(env.src, 'DemoProject/Public/VitalityComponent.h')) && !fs.existsSync(path.join(env.src, 'DemoProject/Private/TurretImpl.cpp')));
+  });
+
+  await test('Rename files: undoing and redoing a rename leaves no stale files behind', async () => {
+    const env = fresh(); const s = await env.api.openProject({ root: env.src });
+    const f = s.files.find((x) => x.rel.endsWith('Public/DemoTurret.h'));
+    const a = await env.api.symbolForFile({ fileId: f.id });
+    const sel = a.occurrences.filter((o) => o.checked).map((o) => o.id);
+    const r = await env.api.apply({ symbolId: a.symbol.id, newName: 'Sentry', selected: sel });
+    const has = (rel) => fs.existsSync(path.join(env.src, 'DemoProject', rel));
+    assert.ok(has('Public/Sentry.h') && has('Private/Sentry.cpp') && !has('Public/DemoTurret.h'));
+    const undo = await env.api.restoreBackup({ id: r.backupId });
+    assert.ok(has('Public/DemoTurret.h') && has('Private/DemoTurret.cpp') && !has('Public/Sentry.h') && !has('Private/Sentry.cpp'));
+    await env.api.restoreBackup({ id: undo.safetyId }); // redo
+    assert.ok(has('Public/Sentry.h') && has('Private/Sentry.cpp'), 'redo brings the renamed files back');
+    assert.ok(!has('Public/DemoTurret.h') && !has('Private/DemoTurret.cpp'), 'redo removes the files the undo had brought back');
+    await env.api.restoreBackup({ id: r.backupId }); // and back to the very first state
+    assert.ok(has('Public/DemoTurret.h') && has('Private/DemoTurret.cpp') && !has('Public/Sentry.h') && !has('Private/Sentry.cpp'));
+  });
+
+  // a second module, a plugin and code that refers to the module in every way the app knows
+  function addModuleFixtures(env) {
+    const w = (rel, text) => { const f = path.join(env.root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+    w('Source/DemoProjectEditor/DemoProjectEditor.Build.cs', 'using UnrealBuildTool;\n\npublic class DemoProjectEditor : ModuleRules\n{\n\tpublic DemoProjectEditor(ReadOnlyTargetRules Target) : base(Target)\n\t{\n' +
+      '\t\t// depends on DemoProject\n\t\tPublicDependencyModuleNames.AddRange(new string[] { "Core", "DemoProject", "UnrealEd" });\n\t\tPrivateIncludePaths.Add("DemoProject/Private");\n\t}\n}\n');
+    w('Source/DemoProjectEditor/Private/DemoProjectEditor.cpp', '#include "DemoProjectEditor.h"\n#include "DemoProject/Public/DemoTypes.h"\n#include "Modules/ModuleManager.h"\n\n' +
+      'IMPLEMENT_MODULE(FDefaultModuleImpl, DemoProjectEditor);\n\nvoid FDemoEditorTools::Init()\n{\n' +
+      '\tFModuleManager::LoadModuleChecked<IModuleInterface>("DemoProject");\n' +
+      '\tif (FModuleManager::Get().IsModuleLoaded(TEXT("DemoProjectEditor"))) {}\n' +
+      '\tUClass* C = FindObject<UClass>(nullptr, TEXT("/Script/DemoProject.DemoEnemy"));\n' +
+      '\tUClass* D = FindObject<UClass>(nullptr, TEXT("/Script/DemoProjectEditor.DemoFactory"));\n' +
+      '\tFString Title = TEXT("DemoProject");\n}\n');
+    w('Source/DemoProjectEditor/Public/DemoProjectEditor.h', '#pragma once\n#include "CoreMinimal.h"\n\nclass DEMOPROJECTEDITOR_API FDemoEditorTools\n{\npublic:\n\tstatic void Init();\n};\n');
+    w('DemoProject.uproject', JSON.stringify({ FileVersion: 3, EngineAssociation: '5.4', Modules: [
+      { Name: 'DemoProject', Type: 'Runtime', LoadingPhase: 'Default' },
+      { Name: 'DemoProjectEditor', Type: 'Editor', LoadingPhase: 'Default', AdditionalDependencies: ['Engine', 'DemoProject'] }],
+    Plugins: [{ Name: 'DemoProject', Enabled: true }] }, null, '\t') + '\n');
+    w('Config/DefaultGame.ini', '[/Script/DemoProject.DemoSettings]\nbShowHints=True\n; old note about /Script/DemoProject\n\n[/Script/DemoProjectEditor.DemoEditorSettings]\nbDock=True\n');
+    fs.appendFileSync(path.join(env.root, 'Config/DefaultEngine.ini'), '\n[CoreRedirects]\n+ClassRedirects=(OldName="/Script/DemoProject.DemoPawn",NewName="/Script/DemoProject.DemoCharacter")\n');
+    w('Plugins/Loot/Loot.uplugin', JSON.stringify({ FileVersion: 3, FriendlyName: 'Loot', Modules: [{ Name: 'LootRuntime', Type: 'Runtime', LoadingPhase: 'Default' }] }, null, '\t') + '\n');
+    w('Plugins/Loot/Source/LootRuntime/LootRuntime.Build.cs', 'using UnrealBuildTool;\n\npublic class LootRuntime : ModuleRules\n{\n\tpublic LootRuntime(ReadOnlyTargetRules Target) : base(Target)\n\t{\n\t\tPublicDependencyModuleNames.AddRange(new string[] { "Core", "DemoProject" });\n\t}\n}\n');
+    w('Plugins/Loot/Source/LootRuntime/Public/LootTable.h', '#pragma once\n#include "CoreMinimal.h"\n\nstruct LOOTRUNTIME_API FLootRow\n{\n\tint32 Weight = 1;\n};\n');
+  }
+
+  await test('Module: folder, Build.cs, API macro, descriptor, targets, config and redirect change together', async () => {
+    const env = fresh(); const s = await env.api.openProject({ root: env.src });
+    const snap = (dir) => { const out = {}; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else out[path.relative(env.root, p).split(path.sep).join('/')] = fs.readFileSync(p, 'utf8'); } }; walk(dir); return out; };
+    const before = Object.assign(snap(env.src), snap(path.join(env.root, 'Config')), { 'DemoProject.uproject': read(env.root, 'DemoProject.uproject') });
+    // the export macro stands for the module
+    const viaMacro = await pick(env, s, 'DemoTurret.h', 'class DEMOPROJECT_API ADemoTurret', 'DEMOPROJECT_API');
+    assert.strictEqual(viaMacro.symbol.id, 'mod:DemoProject');
+    const a = await env.api.symbolForModule({ name: 'DemoProject' });
+    assert.strictEqual(a.symbol.kindLabel, 'Module');
+    assert.strictEqual(a.symbol.block, null);
+    assert.ok(a.symbol.declRel.endsWith('DemoProject.Build.cs') && a.symbol.declLine === 3);
+    assert.ok(a.symbol.notes.some((n) => n.includes('LogDemoProject')), 'names derived from the module are pointed out');
+    const cat = (c) => a.occurrences.filter((o) => o.category === c);
+    assert.strictEqual(cat('dir').length, 1);
+    assert.deepStrictEqual(cat('file').map((o) => o.title).sort(), ['DemoProject.Build.cs', 'DemoProject.cpp', 'DemoProject.h']);
+    assert.strictEqual(lv(a, 'certain').filter((o) => o.role === 'API macro').length, 9);
+    assert.strictEqual(inFile(lv(a, 'certain'), '.Target.cs').length, 2);
+    assert.strictEqual(inFile(lv(a, 'certain'), '.uproject').length, 1);
+    assert.strictEqual(inFile(lv(a, 'certain'), 'DefaultEngine.ini').length, 2, 'game mode path and the new side of the old redirect');
+    assert.strictEqual(lv(a, 'possible').length, 1, 'deprecated game name argument of IMPLEMENT_PRIMARY_GAME_MODULE');
+    assert.ok(a.occurrences.filter((o) => o.locked).length >= 4, 'Build.cs, its class and the descriptor entry cannot be unticked');
+    const shown = await env.api.getFile({ fileId: a.symbol.declFileId });
+    assert.ok(shown.aux && shown.text.includes('class DemoProject : ModuleRules') && shown.spans.length > 0, 'Build.cs can be shown');
+    // rules for module names
+    const val = async (n) => env.api.validate({ symbolId: a.symbol.id, newName: n });
+    assert.ok(!(await val('Engine')).ok, 'engine module');
+    assert.ok(!(await val('Arena Game')).ok && !(await val('2Arena')).ok && !(await val('Arena-Game')).ok);
+    assert.ok((await val('arenaGame')).messages.some((m) => m.level === 'warn'), 'PascalCase');
+    const ok = await val('ArenaGame');
+    assert.ok(ok.ok);
+    assert.strictEqual(ok.redirectLine, '+PackageRedirects=(OldName="/Script/DemoProject",NewName="/Script/ArenaGame")');
+    // assets
+    const as = await env.api.assets({ symbolId: a.symbol.id });
+    assert.strictEqual(as.scan.hits.length, 4, 'every asset with /Script/DemoProject in its name table');
+    assert.ok(as.scan.hits.every((h) => h.level === 'high'));
+    assert.strictEqual(as.verdict.level, 'certain');
+    const sel = a.occurrences.filter((o) => o.checked).map((o) => o.id);
+    const pv = await env.api.preview({ symbolId: a.symbol.id, newName: 'ArenaGame', selected: sel, addRedirect: true });
+    assert.deepStrictEqual(pv.dirRenames, [{ fromRel: 'DemoProject', toRel: 'ArenaGame' }]);
+    assert.deepStrictEqual(pv.fileRenames.map((f) => f.toRel).sort(), ['ArenaGame/ArenaGame.Build.cs', 'ArenaGame/ArenaGame.cpp', 'ArenaGame/ArenaGame.h']);
+    assert.strictEqual(read(env.src, 'DemoProject/DemoProject.Build.cs'), before['Source/DemoProject/DemoProject.Build.cs'], 'the preview changes nothing');
+    const r = await env.api.apply({ symbolId: a.symbol.id, newName: 'ArenaGame', selected: sel, addRedirect: true });
+    assert.strictEqual(r.folders, 1); assert.strictEqual(r.renamed, 3);
+    assert.strictEqual(r.newSymbolId, 'mod:ArenaGame');
+    assert.deepStrictEqual(r.summary.modules, [{ name: 'ArenaGame', rel: 'ArenaGame', inRoot: true }]);
+    assert.ok(!fs.existsSync(path.join(env.src, 'DemoProject')), 'the old folder is gone');
+    const build = read(env.src, 'ArenaGame/ArenaGame.Build.cs');
+    assert.ok(build.includes('public class ArenaGame : ModuleRules') && build.includes('public ArenaGame(ReadOnlyTargetRules Target)'));
+    assert.ok(read(env.src, 'ArenaGame/Public/DemoTurret.h').includes('class ARENAGAME_API ADemoTurret'));
+    assert.ok(read(env.src, 'ArenaGame/ArenaGame.cpp').startsWith('#include "ArenaGame.h"'));
+    assert.ok(read(env.src, 'ArenaGame/ArenaGame.cpp').includes('IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, ArenaGame, "DemoProject");'));
+    assert.ok(read(env.src, 'DemoProject.Target.cs').includes('ExtraModuleNames.Add("ArenaGame");'));
+    assert.ok(read(env.src, 'DemoProject.Target.cs').includes('class DemoProjectTarget'), 'targets keep their names');
+    assert.ok(read(env.src, 'DemoProjectEditor.Target.cs').includes('new string[] { "ArenaGame" }'));
+    assert.strictEqual(JSON.parse(read(env.root, 'DemoProject.uproject')).Modules[0].Name, 'ArenaGame');
+    const ini = read(env.root, 'Config/DefaultEngine.ini');
+    assert.ok(ini.includes('GlobalDefaultGameMode=/Script/ArenaGame.DemoGameMode'));
+    assert.ok(ini.includes('NewGameName="/Script/ArenaGame")'));
+    assert.ok(ini.includes('[CoreRedirects]\n+PackageRedirects=(OldName="/Script/DemoProject",NewName="/Script/ArenaGame")'));
+    const left = Object.entries(Object.assign(snap(env.src), { u: read(env.root, 'DemoProject.uproject') })).filter(([rel, text]) => /DEMOPROJECT_API|\/Script\/DemoProject|"DemoProject"/.test(text) && !rel.endsWith('ArenaGame.cpp'));
+    assert.deepStrictEqual(left.map((x) => x[0]), [], 'no reference to the old module is left');
+    // the assets are remembered for "Update Blueprints", and a class redirect now uses the new module
+    const st = await env.api.bpStatus();
+    assert.strictEqual(st.items.length, 1); assert.strictEqual(st.items[0].assets.length, 4); assert.ok(st.items[0].redirectPresent);
+    const cls = await pick(env, r.summary, 'DemoTurret.h', 'class ARENAGAME_API ADemoTurret', 'ADemoTurret');
+    assert.strictEqual((await env.api.validate({ symbolId: cls.symbol.id, newName: 'ASentry' })).redirectLine, '+ClassRedirects=(OldName="/Script/ArenaGame.DemoTurret",NewName="/Script/ArenaGame.Sentry")');
+    // undo: everything is exactly as before, including the folder
+    const undo = await env.api.restoreBackup({ id: r.backupId });
+    assert.strictEqual(undo.moved, 1);
+    assert.ok(!fs.existsSync(path.join(env.src, 'ArenaGame')));
+    assert.deepStrictEqual(Object.assign(snap(env.src), snap(path.join(env.root, 'Config')), { 'DemoProject.uproject': read(env.root, 'DemoProject.uproject') }), before);
+    assert.deepStrictEqual(undo.summary.modules, [{ name: 'DemoProject', rel: 'DemoProject', inRoot: true }]);
+    // redo through the safety backup
+    const redo = await env.api.restoreBackup({ id: undo.safetyId });
+    assert.ok(fs.existsSync(path.join(env.src, 'ArenaGame/ArenaGame.Build.cs')) && !fs.existsSync(path.join(env.src, 'DemoProject')));
+    assert.ok(!fs.existsSync(path.join(env.src, 'ArenaGame/DemoProject.Build.cs')) && !fs.existsSync(path.join(env.src, 'ArenaGame/DemoProject.h')));
+    assert.strictEqual(JSON.parse(read(env.root, 'DemoProject.uproject')).Modules[0].Name, 'ArenaGame');
+    assert.deepStrictEqual(redo.summary.modules, [{ name: 'ArenaGame', rel: 'ArenaGame', inRoot: true }]);
+  });
+
+  await test('Module: other modules, plugins, name lookups and look-alike names', async () => {
+    const env = fresh(); addModuleFixtures(env);
+    const s = await env.api.openProject({ root: env.root }); // the project folder: Source and Plugins
+    assert.deepStrictEqual(s.modules.map((m) => m.name), ['DemoProject', 'DemoProjectEditor', 'LootRuntime']);
+    const a = await env.api.symbolForModule({ name: 'DemoProject' });
+    const of = (name, level) => inFile(lv(a, level || 'certain'), name);
+    assert.strictEqual(of('DemoProjectEditor.Build.cs').length, 1, 'dependency; the comment and the editor module itself stay');
+    assert.strictEqual(of('DemoProjectEditor.Build.cs', 'likely').length, 1, 'include path "DemoProject/Private"');
+    assert.strictEqual(of('LootRuntime.Build.cs').length, 1, 'dependency of a plugin module');
+    assert.strictEqual(of('.uproject').length, 2, 'module entry and AdditionalDependencies, not the plugin list');
+    assert.deepStrictEqual(of('DemoProjectEditor.cpp').map((o) => o.role).sort(), ['Include', 'Module name', 'Script path']);
+    assert.strictEqual(of('DemoProjectEditor.cpp', 'possible').length, 1, 'a plain text "DemoProject"');
+    assert.strictEqual(of('DefaultGame.ini').length, 1, 'section of DemoSettings; the comment and the editor section stay');
+    assert.strictEqual(of('DefaultEngine.ini').length, 3);
+    assert.strictEqual(of('DefaultEngine.ini', 'excluded').length, 1, 'old side of the existing class redirect');
+    assert.ok(!(await env.api.validate({ symbolId: a.symbol.id, newName: 'LootRuntime' })).ok, 'name of a plugin module');
+    assert.ok(!(await env.api.validate({ symbolId: a.symbol.id, newName: 'demoprojecteditor' })).ok);
+    const sel = a.occurrences.filter((o) => o.checked).map((o) => o.id);
+    const r = await env.api.apply({ symbolId: a.symbol.id, newName: 'Arena', selected: sel, addRedirect: true });
+    assert.deepStrictEqual(r.summary.modules.map((m) => m.name), ['Arena', 'DemoProjectEditor', 'LootRuntime']);
+    const ed = read(env.root, 'Source/DemoProjectEditor/DemoProjectEditor.Build.cs');
+    assert.ok(ed.includes('{ "Core", "Arena", "UnrealEd" }') && ed.includes('PrivateIncludePaths.Add("Arena/Private")') && ed.includes('// depends on DemoProject') && ed.includes('class DemoProjectEditor : ModuleRules'));
+    const cpp = read(env.root, 'Source/DemoProjectEditor/Private/DemoProjectEditor.cpp');
+    assert.ok(cpp.includes('#include "Arena/Public/DemoTypes.h"') && cpp.includes('#include "DemoProjectEditor.h"'));
+    assert.ok(cpp.includes('LoadModuleChecked<IModuleInterface>("Arena")') && cpp.includes('IsModuleLoaded(TEXT("DemoProjectEditor"))'));
+    assert.ok(cpp.includes('TEXT("/Script/Arena.DemoEnemy")') && cpp.includes('TEXT("/Script/DemoProjectEditor.DemoFactory")'));
+    assert.ok(cpp.includes('IMPLEMENT_MODULE(FDefaultModuleImpl, DemoProjectEditor);') && cpp.includes('FString Title = TEXT("DemoProject");'));
+    assert.ok(read(env.root, 'Source/DemoProjectEditor/Public/DemoProjectEditor.h').includes('DEMOPROJECTEDITOR_API'));
+    assert.ok(read(env.root, 'Plugins/Loot/Source/LootRuntime/LootRuntime.Build.cs').includes('{ "Core", "Arena" }'));
+    const up = JSON.parse(read(env.root, 'DemoProject.uproject'));
+    assert.deepStrictEqual(up.Modules.map((m) => m.Name), ['Arena', 'DemoProjectEditor']);
+    assert.deepStrictEqual(up.Modules[1].AdditionalDependencies, ['Engine', 'Arena']);
+    assert.strictEqual(up.Plugins[0].Name, 'DemoProject', 'a plugin with the same name is something else');
+    const game = read(env.root, 'Config/DefaultGame.ini');
+    assert.ok(game.includes('[/Script/Arena.DemoSettings]') && game.includes('; old note about /Script/DemoProject') && game.includes('[/Script/DemoProjectEditor.DemoEditorSettings]'));
+    const ini = read(env.root, 'Config/DefaultEngine.ini');
+    assert.ok(ini.includes('+ClassRedirects=(OldName="/Script/DemoProject.DemoPawn",NewName="/Script/Arena.DemoCharacter")'), 'old redirect: only the new side moves');
+    assert.ok(ini.includes('+PackageRedirects=(OldName="/Script/DemoProject",NewName="/Script/Arena")'));
+    assert.strictEqual(ini.match(/\[CoreRedirects\]/g).length, 1);
+    // a plugin module: its redirect belongs into the plugin's own ini
+    const loot = await env.api.symbolForModule({ name: 'LootRuntime' });
+    assert.strictEqual(loot.redirect.iniRel, 'Plugins/Loot/Config/DefaultLoot.ini');
+    assert.ok(loot.occurrences.some((o) => o.rel.endsWith('Loot.uplugin') && o.locked));
+    const r2 = await env.api.apply({ symbolId: loot.symbol.id, newName: 'LootCore', selected: loot.occurrences.filter((o) => o.checked).map((o) => o.id), addRedirect: true });
+    assert.ok(fs.existsSync(path.join(env.root, 'Plugins/Loot/Source/LootCore/LootCore.Build.cs')));
+    assert.ok(read(env.root, 'Plugins/Loot/Source/LootCore/Public/LootTable.h').includes('struct LOOTCORE_API FLootRow'));
+    assert.strictEqual(JSON.parse(read(env.root, 'Plugins/Loot/Loot.uplugin')).Modules[0].Name, 'LootCore');
+    assert.ok(read(env.root, 'Plugins/Loot/Config/DefaultLoot.ini').includes('+PackageRedirects=(OldName="/Script/LootRuntime",NewName="/Script/LootCore")'));
+    await env.api.restoreBackup({ id: r2.backupId });
+    assert.ok(fs.existsSync(path.join(env.root, 'Plugins/Loot/Source/LootRuntime/LootRuntime.Build.cs')) && !fs.existsSync(path.join(env.root, 'Plugins/Loot/Source/LootCore')));
+    assert.ok(!fs.existsSync(path.join(env.root, 'Plugins/Loot/Config/DefaultLoot.ini')), 'the ini created for the redirect is removed again');
+  });
+
+  await test('Module: needs the folder above it, and a failed rename is rolled back completely', async () => {
+    const env = fresh();
+    // opened inside the module: it is recognised, but cannot be renamed from here
+    const inner = await env.api.openProject({ root: path.join(env.src, 'DemoProject') });
+    assert.deepStrictEqual(inner.modules, [{ name: 'DemoProject', rel: '', inRoot: false }]);
+    const blocked = await pick(env, inner, 'DemoTurret.h', 'class DEMOPROJECT_API ADemoTurret', 'DEMOPROJECT_API');
+    assert.ok(/open the folder above it/.test(blocked.symbol.block));
+    await assert.rejects(env.api.apply({ symbolId: blocked.symbol.id, newName: 'ArenaGame', selected: [] }), /open the folder above it/);
+    const deep = await env.api.openProject({ root: path.join(env.src, 'DemoProject', 'Public') });
+    assert.deepStrictEqual(deep.modules, [{ name: 'DemoProject', rel: null, inRoot: false }]);
+    // a failure in the middle of the work restores the previous state
+    const s = await env.api.openProject({ root: env.src });
+    const tree = () => { const out = []; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else out.push(path.relative(env.root, p) + ':' + fs.readFileSync(p).length); } }; walk(env.src); walk(path.join(env.root, 'Config')); return out.sort(); };
+    const before = tree();
+    const a = await env.api.symbolForModule({ name: s.modules[0].name });
+    const sel = a.occurrences.filter((o) => o.checked).map((o) => o.id);
+    const realRename = fs.renameSync; let calls = 0;
+    fs.renameSync = function (from, to) { if (!/Saved/.test(String(from)) && ++calls === 8) { const e = new Error('simulated'); e.code = 'EIO'; throw e; } return realRename.apply(fs, arguments); };
+    try { await assert.rejects(env.api.apply({ symbolId: a.symbol.id, newName: 'ArenaGame', selected: sel, addRedirect: true }), /rolled back/); }
+    finally { fs.renameSync = realRename; }
+    assert.ok(calls >= 8, 'the failure happened after the folder had been renamed');
+    assert.deepStrictEqual(tree(), before);
+    assert.ok(!read(env.root, 'DemoProject.uproject').includes('ArenaGame'));
+    // a folder that is locked by another program fails before anything is changed
+    fs.renameSync = function (from, to) { if (String(to).endsWith('ArenaGame')) { const e = new Error('locked'); e.code = 'EPERM'; throw e; } return realRename.apply(fs, arguments); };
+    try { await assert.rejects(env.api.apply({ symbolId: a.symbol.id, newName: 'ArenaGame', selected: sel }), /another program is using it/); }
+    finally { fs.renameSync = realRename; }
+    assert.deepStrictEqual(tree(), before);
+    // a target folder that already exists is refused in the preview
+    fs.mkdirSync(path.join(env.src, 'Taken'));
+    assert.ok(!(await env.api.validate({ symbolId: a.symbol.id, newName: 'Taken' })).ok);
   });
 
   await test('Languages: German dictionary is complete and switching the language translates results', async () => {

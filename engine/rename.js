@@ -1,6 +1,6 @@
 'use strict';
 // Builds a change plan from the selected occurrences, shows it as before/after
-// and executes it: backup -> write files -> rename files -> core redirect.
+// and executes it: backup -> rename folders -> write files -> rename files -> core redirect.
 const { T } = require('./i18n');
 const fs = require('fs');
 const path = require('path');
@@ -17,19 +17,27 @@ function buildPlan(P, sym, newName, occs, fileInfo, redirect, opts) {
   };
   let count = 0;
   const fileRenames = [];
+  const dirRenames = [];
   const problems = [];
+  const relOf = (abs) => path.relative(P.root, abs).split(path.sep).join('/');
   const pushFileRename = (file, toName) => {
     const to = path.join(path.dirname(file.abs), toName);
     if (fs.existsSync(to) && to.toLowerCase() !== file.abs.toLowerCase()) problems.push((T('The file') + ' ') + path.basename(to) + (' ' + T('already exists.')));
-    fileRenames.push({ fileId: file.id, from: file.abs, to, fromRel: file.rel, toRel: path.relative(P.root, to).split(path.sep).join('/') });
+    fileRenames.push({ fileId: file.id, from: file.abs, to, fromRel: file.rel, toRel: relOf(to) });
   };
   for (const o of occs) {
     if (o.category === 'include' || o.level === 'excluded') continue;
-    const on = selected ? selected.has(o.id) : o.checked;
+    const on = o.locked || (selected ? selected.has(o.id) : o.checked);
     if (!on) continue;
-    if (o.category === 'file') { // the file itself (file rename symbol)
+    if (o.category === 'file') { // the file itself (file rename symbol, or a module's Build.cs)
       const file = P.fileById(o.fileId);
-      if (file) pushFileRename(file, newName + path.extname(file.name));
+      if (file) pushFileRename(file, o.fileTo ? o.fileTo(newName) : newName + path.extname(file.name));
+      continue;
+    }
+    if (o.category === 'dir') { // a module folder
+      const to = path.join(path.dirname(o.dirAbs), o.variant.make(newName));
+      if (fs.existsSync(to) && to.toLowerCase() !== o.dirAbs.toLowerCase()) problems.push(T('The folder {0} already exists.', relOf(to)));
+      dirRenames.push({ from: o.dirAbs, to, fromRel: relOf(o.dirAbs), toRel: relOf(to) });
       continue;
     }
     add(o.fileId, o.start, o.end, o.variant.make(newName), o.category); count++;
@@ -50,8 +58,14 @@ function buildPlan(P, sym, newName, occs, fileInfo, redirect, opts) {
     for (const e of edits) { if (clean.length && e.start < clean[clean.length - 1].end) continue; clean.push(e); }
     perFile.set(fileId, clean);
   }
+  // where a renamed file ends up once the folders have moved as well
+  const finalRel = (rel) => {
+    for (const d of dirRenames) if (rel === d.fromRel || rel.startsWith(d.fromRel + '/')) return d.toRel + rel.slice(d.fromRel.length);
+    return rel;
+  };
+  for (const r of fileRenames) r.finalRel = finalRel(r.toRel);
   const useRedirect = !!(opts.addRedirect && redirect && redirect.iniPath);
-  return { symId: sym.id, oldName: sym.name, newName, perFile, fileRenames, redirect: useRedirect ? redirect : null, count, problems };
+  return { symId: sym.id, oldName: sym.name, newName, perFile, fileRenames, dirRenames, finalRel, redirect: useRedirect ? redirect : null, count, problems };
 }
 
 function applyEdits(text, edits) {
@@ -84,13 +98,14 @@ function previewPlan(P, plan) {
       lines.push({ line: ln + 1, before, after, rb, ra });
     }
     const ren = plan.fileRenames.find((r) => r.fileId === fileId);
-    files.push({ fileId, rel: file.rel, toRel: ren ? ren.toRel : null, edits: edits.length, lines });
+    files.push({ fileId, rel: file.rel, toRel: ren ? ren.finalRel : null, edits: edits.length, lines });
   }
-  for (const r of plan.fileRenames) if (!plan.perFile.has(r.fileId)) files.push({ fileId: r.fileId, rel: r.fromRel, toRel: r.toRel, edits: 0, lines: [] });
+  for (const r of plan.fileRenames) if (!plan.perFile.has(r.fileId)) files.push({ fileId: r.fileId, rel: r.fromRel, toRel: r.finalRel, edits: 0, lines: [] });
   files.sort((a, b) => (a.rel < b.rel ? -1 : 1));
   return {
     oldName: plan.oldName, newName: plan.newName, count: plan.count, fileCount: plan.perFile.size, files,
-    fileRenames: plan.fileRenames.map((r) => ({ fromRel: r.fromRel, toRel: r.toRel })),
+    fileRenames: plan.fileRenames.map((r) => ({ fromRel: r.fromRel, toRel: r.finalRel })),
+    dirRenames: plan.dirRenames.map((d) => ({ fromRel: d.fromRel, toRel: d.toRel })),
     redirect: plan.redirect ? { line: plan.redirect.line, iniPath: plan.redirect.iniPath, note: plan.redirect.note } : null,
     problems: plan.problems,
   };
@@ -126,6 +141,15 @@ function renameFile(from, to) {
   } else fs.renameSync(from, to);
 }
 
+function renameDir(from, to) {
+  try { renameFile(from, to); }
+  catch (e) {
+    // Windows refuses to rename a folder while a program has a file in it open
+    if (['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY'].includes(e.code)) throw new Error(T('The folder {0} could not be renamed because another program is using it. Close the Unreal Editor, your IDE and any file manager window showing the folder, then try again.', path.basename(from)));
+    throw e;
+  }
+}
+
 function applyPlan(P, plan, backups, label, extraFiles) {
   if (plan.problems.length) throw new Error(plan.problems[0]);
   // 1. Does the state on disk still match what was analysed?
@@ -136,24 +160,35 @@ function applyPlan(P, plan, backups, label, extraFiles) {
     if (cur.hash !== file.hash) throw new Error(file.rel + (' ' + T('has changed since the analysis. Please rescan and review the preview again.')));
     try { fs.accessSync(file.abs, fs.constants.W_OK); } catch (e) { throw new Error(file.rel + (' ' + T('is read-only (possibly locked by version control).'))); }
   }
-  // 2. Backup
-  const extra = (plan.redirect ? [plan.redirect.iniPath] : []).concat(extraFiles || []);
-  const created = plan.fileRenames.map((r) => r.toRel);
+  for (const d of plan.dirRenames) if (!fs.existsSync(d.from)) throw new Error(T('The folder {0} no longer exists. Please rescan.', d.fromRel));
+  // 2. Backup: all sources and build rules below the folder, plus every edited file outside of it
+  const snapshot = P.snapshotFiles(), inSnapshot = new Set(snapshot);
+  const extraSet = new Set((plan.redirect ? [plan.redirect.iniPath] : []).concat(extraFiles || []));
+  for (const fileId of plan.perFile.keys()) { const f = P.fileById(fileId); if (!inSnapshot.has(f.abs)) extraSet.add(f.abs); }
+  for (const r of plan.fileRenames) if (!inSnapshot.has(r.from)) extraSet.add(r.from);
+  const created = plan.fileRenames.map((r) => r.finalRel);
   const backup = backups.create({
-    root: P.root, files: P.files.map((f) => f.abs), extra, created, kind: 'rename', label,
+    root: P.root, files: snapshot, extra: Array.from(extraSet), created, kind: 'rename', label,
+    dirRenames: plan.dirRenames.map((d) => ({ from: d.fromRel, to: d.toRel })),
     detail: plan.count + (plan.count === 1 ? (' ' + T('place')) : (' ' + T('places'))) + ' in ' + plan.perFile.size + (plan.perFile.size === 1 ? (' ' + T('file')) : (' ' + T('files'))) +
-      (plan.fileRenames.length ? ', ' + plan.fileRenames.length + (' ' + T('files renamed')) : '') + (plan.redirect ? T(', core redirect') : ''),
+      (plan.fileRenames.length ? ', ' + plan.fileRenames.length + (' ' + T('files renamed')) : '') + (plan.dirRenames.length ? T(', folder renamed') : '') + (plan.redirect ? T(', core redirect') : ''),
   });
   // 3. Execute; on failure the saved state is restored immediately
   try {
+    // Folders first: if one is locked by another program, this fails before any file has been touched.
+    for (const d of plan.dirRenames) renameDir(d.from, d.to);
+    const moved = (abs) => {
+      for (const d of plan.dirRenames) if (abs.startsWith(d.from + path.sep)) return d.to + abs.slice(d.from.length);
+      return abs;
+    };
     for (const [fileId, edits] of plan.perFile) {
       const file = P.fileById(fileId);
-      writeText(file.abs, applyEdits(file.tok.text, edits), file.enc);
+      writeText(moved(file.abs), applyEdits(file.tok.text, edits), file.enc);
     }
-    for (const r of plan.fileRenames) renameFile(r.from, r.to);
+    for (const r of plan.fileRenames) renameFile(moved(r.from), moved(r.to));
     let redirectResult = null;
     if (plan.redirect) redirectResult = addRedirectLine(plan.redirect.iniPath, plan.redirect.line);
-    return { backupId: backup.id, count: plan.count, files: plan.perFile.size, renamed: plan.fileRenames.length, redirect: redirectResult };
+    return { backupId: backup.id, count: plan.count, files: plan.perFile.size, renamed: plan.fileRenames.length, folders: plan.dirRenames.length, redirect: redirectResult };
   } catch (err) {
     try { backups.restore(backup.id, [], { noSafety: true }); } catch (e2) { /* the backup stays available for manual restore */ }
     const e = new Error((T('The change failed and was rolled back:') + ' ') + err.message);
@@ -161,4 +196,4 @@ function applyPlan(P, plan, backups, label, extraFiles) {
   }
 }
 
-module.exports = { buildPlan, previewPlan, applyPlan, applyEdits, addRedirectLine };
+module.exports = { buildPlan, previewPlan, applyPlan, applyEdits, addRedirectLine, renameFile };

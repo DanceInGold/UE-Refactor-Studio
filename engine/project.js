@@ -27,8 +27,13 @@ function findUp(dir, test, maxUp) {
   return null;
 }
 
+// Build and target rules belong to the module set-up: they are collected along the way (out.rules)
+// so they can be backed up with the sources and searched when a module is renamed.
+const RULES_FILE = /\.(Build|Target)\.cs$/i;
+
 function walk(root, out) {
   const stack = [root];
+  if (!out.rules) out.rules = [];
   while (stack.length) {
     const dir = stack.pop();
     let entries;
@@ -39,6 +44,7 @@ function walk(root, out) {
         if (SKIP_DIRS.has(ent.name.toLowerCase()) || ent.name.startsWith('.')) continue;
         stack.push(full);
       } else if (ent.isFile() && SOURCE_EXT.has(path.extname(ent.name).toLowerCase())) out.push(full);
+      else if (ent.isFile() && RULES_FILE.test(ent.name)) out.rules.push(full);
     }
   }
   return out;
@@ -51,6 +57,9 @@ class Project {
     this.byAbs = new Map();
     this.nextId = 1;
     this.moduleCache = new Map();
+    this.rules = [];      // *.Build.cs and *.Target.cs below the folder
+    this.modules = [];    // { name, dir, buildFile, rel, inRoot }
+    this.aux = new Map(); // non-C++ files loaded on demand (build rules, descriptors, .ini), by absolute path
     const up = findUp(this.root, (n) => /\.uproject$/i.test(n));
     const plug = up ? null : findUp(this.root, (n) => /\.uplugin$/i.test(n));
     this.projectRoot = up ? up.dir : (plug ? plug.dir : null);
@@ -73,9 +82,57 @@ class Project {
     return file;
   }
 
+  // Modules = folders with a <Name>.Build.cs. A module can only be renamed when its folder lies below
+  // the opened folder (inRoot); if the opened folder is the module folder itself or lies inside it, it is listed too.
+  setRules(rules) {
+    this.rules = rules.slice().sort();
+    this.moduleCache = new Map();
+    this.auxListing = null;
+    const mods = [];
+    for (const abs of this.rules) {
+      if (!/\.Build\.cs$/i.test(abs)) continue;
+      const dir = path.dirname(abs);
+      mods.push({ name: path.basename(abs).replace(/\.Build\.cs$/i, ''), dir, buildFile: abs, rel: toPosix(path.relative(this.root, dir)), inRoot: dir !== this.root });
+    }
+    const above = findUp(path.dirname(this.root), (n) => /\.Build\.cs$/i.test(n), 6);
+    const stop = this.projectRoot ? this.projectRoot : null;
+    if (above && (!stop || above.dir.startsWith(stop + path.sep)) && !mods.some((m) => m.dir === above.dir)) {
+      mods.push({ name: above.name.replace(/\.Build\.cs$/i, ''), dir: above.dir, buildFile: above.file, rel: null, inRoot: false });
+    }
+    mods.sort((a, b) => a.name.localeCompare(b.name));
+    this.modules = mods;
+  }
+
+  // Everything a backup has to contain: the scanned sources plus the build and target rules below the folder.
+  snapshotFiles() { return this.files.map((f) => f.abs).concat(this.rules.filter((r) => fs.existsSync(r))); }
+
+  // Loads a file that is not C++ source (Build.cs, Target.cs, .uproject, .uplugin, .ini) so that it can be
+  // shown, searched and edited like a source file. Ids stay stable while the content is unchanged.
+  loadAux(abs) {
+    let r; try { r = readText(abs); } catch (e) { return null; }
+    const prev = this.aux.get(abs);
+    if (prev && prev.hash === r.hash) return prev;
+    const plain = /\.ini$/i.test(abs);
+    let tok;
+    if (plain) {
+      const ls = [0];
+      for (let i = r.text.indexOf('\n'); i >= 0; i = r.text.indexOf('\n', i + 1)) ls.push(i + 1);
+      tok = { text: r.text, n: 0, starts: [], ends: [], types: [], flags: [], comments: new Int32Array(0), lineStarts: Int32Array.from(ls), includes: [], defines: [] };
+    } else tok = lex(r.text);
+    const rel = toPosix(path.relative(this.root, abs));
+    const file = {
+      id: prev ? prev.id : this.nextId++, abs, rel, name: path.basename(abs), text: r.text, enc: r.enc, hash: r.hash, size: r.size,
+      tok, aux: true, plain, inRoot: !rel.startsWith('..') && !path.isAbsolute(rel), isHeader: false,
+    };
+    this.aux.set(abs, file);
+    return file;
+  }
+
   async scan(onProgress) {
     const t0 = Date.now();
-    const list = walk(this.root, []).sort();
+    const found = walk(this.root, []);
+    this.setRules(found.rules);
+    const list = found.sort();
     this.files = []; this.byAbs = new Map();
     for (let i = 0; i < list.length; i++) {
       try {
@@ -96,9 +153,17 @@ class Project {
 
   // Checks for changes on disk and re-reads affected files.
   refresh(force) {
-    const list = walk(this.root, []).sort();
+    const found = walk(this.root, []);
+    const list = found.sort();
     const seen = new Set(list);
     let changed = 0;
+    const rulesBefore = this.rules.join('\n');
+    this.setRules(found.rules);
+    if (rulesBefore !== this.rules.join('\n')) changed++;
+    for (const [abs, f] of Array.from(this.aux)) { // forget aux files that are gone or changed
+      let h = null; try { h = readText(abs).hash; } catch (e) { /* gone */ }
+      if (h !== f.hash) { this.aux.delete(abs); changed++; }
+    }
     const files = [];
     for (const abs of list) {
       let st; try { st = fs.statSync(abs); } catch (e) { continue; }
@@ -119,7 +184,12 @@ class Project {
     return changed;
   }
 
-  fileById(id) { return this.files.find((f) => f.id === id) || null; }
+  fileById(id) {
+    const f = this.files.find((x) => x.id === id);
+    if (f) return f;
+    for (const a of this.aux.values()) if (a.id === id) return a;
+    return null;
+  }
 
   buildIndex() {
     this.classes = new Map(); this.enums = new Map(); this.enumValues = new Map();

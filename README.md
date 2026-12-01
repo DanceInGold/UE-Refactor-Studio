@@ -35,7 +35,7 @@ Or in a terminal: `npm install`, then `npm start`. The first start downloads Ele
 ## How to use it
 
 1. **Choose a folder** – ideally the `Source` folder of your project. If it sits inside an Unreal project (`.uproject`), the app finds module names, `Config` and `Content` by itself. The welcome page offers a sample project for trying things out.
-2. **Click a name** – in the code, in the outline on the left or through the symbol search (Ctrl/⌘+P). This works for classes, structs, interfaces, enums and their values, functions, variables, delegates, macros, namespaces, parameters and local variables – and also for values, texts and files (see below).
+2. **Click a name** – in the code, in the outline on the left or through the symbol search (Ctrl/⌘+P). This works for classes, structs, interfaces, enums and their values, functions, variables, delegates, macros, namespaces, parameters and local variables – and also for values, texts, files and whole modules (see below).
 3. **Review the occurrences** – all usages are listed on the right, grouped by file. A click jumps to the place. The checkboxes decide what gets renamed.
 4. **Enter the new name** – the rules are checked while you type. "Review changes" shows every affected line as before/after. Nothing has been changed up to this point.
 5. **Rename** – first the backup, then the change. Afterwards recompile the project; if files were renamed, regenerate the project files first.
@@ -61,6 +61,34 @@ Files are symbols too. Start a file rename with the pencil button next to a file
 - Classes keep their names. To rename a class together with its files, rename the class and leave "Rename the files too" ticked.
 
 File names are not stored in assets, so Blueprints are unaffected. Regenerate the project files afterwards.
+
+## Renaming a module
+
+The folder directly below `Source` – the one the Unreal Editor shows under "C++ Classes" – is a **module**. Its name is not just a folder name, so it is renamed as one unit. Start with the pencil button on the module folder in the tree (it carries a "Module" tag), by clicking the export macro `MYGAME_API` in any header, or through the symbol search.
+
+What changes together:
+
+| Place | Example for `MyGame` → `Arena` |
+| --- | --- |
+| Module folder | `Source/MyGame/` → `Source/Arena/` |
+| Build rules | `MyGame.Build.cs` → `Arena.Build.cs`, including the class `MyGame : ModuleRules` and its constructor |
+| Export macro | `MYGAME_API` → `ARENA_API` in every header |
+| Module macro | `IMPLEMENT_PRIMARY_GAME_MODULE(…, MyGame, …)`, `IMPLEMENT_MODULE(…, MyGame)` |
+| Project file | the entry in `"Modules"` of the `.uproject` / `.uplugin`, and `AdditionalDependencies` of other modules |
+| Build targets | `ExtraModuleNames.Add("MyGame")` in every `*.Target.cs` |
+| Other modules | `"MyGame"` in the dependency lists of other `*.Build.cs` files, including plugins |
+| Module files | `MyGame.h` / `MyGame.cpp` and their `#include` lines |
+| Paths | `#include "MyGame/Public/…"`, `TEXT("/Script/MyGame.MyClass")`, `LoadModuleChecked<…>("MyGame")` |
+| Config | every `/Script/MyGame` in the `.ini` files below `Config`: section names, class paths, the new side of existing redirects |
+
+Every place is listed and can be unticked, except the few that only work together (the `Build.cs`, its rules class and the module entry of the project file). A text that merely equals the module name is listed under "Possible" and left alone unless you tick it.
+
+- **Blueprints:** assets store the module as `/Script/MyGame`. The app shows how many assets contain this path and adds one line to `DefaultEngine.ini` (for a plugin module: to the plugin's own `.ini`) that covers every class, struct and enum of the module: `+PackageRedirects=(OldName="/Script/MyGame",NewName="/Script/Arena")`. The **Blueprints** button can then let Unreal write the new path into these assets.
+- **Kept as they are:** the `.uproject` file name, the build targets (`MyGame.Target.cs`, `MyGameEditor.Target.cs` and their classes) and names that merely contain the module name, such as `FMyGameModule` or `LogMyGame`. Rename those afterwards like any other symbol or file.
+- **Rules:** letters, digits and underscores only, not the name of another module of the project or of an engine module, and no existing folder of that name.
+- **Open the folder above the module** – `Source` or the project folder. If the opened folder is the module folder itself, the app says so and offers to open the one above.
+- **Afterwards:** close the editor and your IDE, delete `Binaries` and `Intermediate`, regenerate the project files and compile.
+- Windows cannot rename a folder while another program has a file in it open. In that case the app stops before it has changed anything.
 
 ## Changing values and texts in bulk
 
@@ -111,12 +139,13 @@ Two cases need manual work in the editor and are pointed out explicitly: `BindWi
 
 ## Backups
 
-Before every rename the app backs up all source files of the folder and the affected `.ini`. Backups live in `<Project>/Saved/UERefactorStudio/Backups`, i.e. outside of `Source`, so Unreal does not compile the copies. Without a `.uproject` they live in the app's user folder; the path is shown in the status bar.
+Before every rename the app backs up all source files of the folder, the build rules (`*.Build.cs`, `*.Target.cs`) and every other file it is about to change (`.ini`, `.uproject`). Backups live in `<Project>/Saved/UERefactorStudio/Backups`, i.e. outside of `Source`, so Unreal does not compile the copies. Without a `.uproject` they live in the app's user folder; the path is shown in the status bar.
 
 - **Undo** in the header bar reverts the last rename.
 - **Backups** lists all states for restoring or deleting. "Back up now" creates one by hand.
 - Before every restore the current state is backed up itself, so a restore can be undone too.
 - If a rename fails halfway, the saved state is put back immediately.
+- Renamed files and folders are part of this: undoing a module rename moves the folder back, and redoing it moves it forward again.
 
 ## Limits
 
@@ -133,16 +162,16 @@ The app analyses the code itself, without a compiler and without engine headers.
 ## Development
 
 ```
-npm test        # 25 end-to-end tests of the engine, no dependencies needed
+npm test        # 29 end-to-end tests of the engine, no dependencies needed
 npm start       # run the app (needs npm install)
 npm run smoke   # start the app, open the sample project, select a symbol, exit
 ```
 
-The tests work on a copy of the sample project and cover resolving, renaming symbols, files and values, core redirects, backup and restore, encodings, Blueprint detection, updating assets (with a stand-in editor), both languages and difficult Unreal constructs. The assets in the sample project are placeholders with a name table in the Unreal format; they cannot be opened in the editor.
+The tests work on a copy of the sample project and cover resolving, renaming symbols, files, modules and values, core redirects, backup and restore, encodings, Blueprint detection, updating assets (with a stand-in editor), both languages and difficult Unreal constructs. The assets in the sample project are placeholders with a name table in the Unreal format; they cannot be opened in the editor.
 
 ```
 main.js, preload.js   window and bridge to the UI (Electron)
-engine/               lexer, parser, project index, usage search, values, files, rules, Blueprint detection,
+engine/               lexer, parser, project index, usage search, values, files, modules, rules, Blueprint detection,
                       engine integration, rename, backups – plain Node.js without dependencies
 engine/locales/       translations (English is the source language)
 renderer/             user interface (HTML, CSS, JavaScript without a framework)

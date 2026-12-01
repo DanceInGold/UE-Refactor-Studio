@@ -35,7 +35,7 @@ Oder im Terminal: `npm install`, dann `npm start`. Beim ersten Start wird Electr
 ## So arbeitest du damit
 
 1. **Ordner wählen** – am besten den `Source`-Ordner deines Projekts. Liegt er in einem Unreal-Projekt (`.uproject`), findet die App Modulnamen, `Config` und `Content` von selbst. Zum Ausprobieren gibt es auf der Startseite ein Beispielprojekt.
-2. **Namen anklicken** – im Code, in der Gliederung links oder über die Symbolsuche (Strg/⌘+P). Das geht für Klassen, Structs, Interfaces, Enums und ihre Werte, Funktionen, Variablen, Delegates, Makros, Namespaces, Parameter und lokale Variablen – und ebenso für Werte, Texte und Dateien (siehe unten).
+2. **Namen anklicken** – im Code, in der Gliederung links oder über die Symbolsuche (Strg/⌘+P). Das geht für Klassen, Structs, Interfaces, Enums und ihre Werte, Funktionen, Variablen, Delegates, Makros, Namespaces, Parameter und lokale Variablen – und ebenso für Werte, Texte, Dateien und ganze Module (siehe unten).
 3. **Fundstellen prüfen** – rechts stehen alle Verwendungen, nach Datei gruppiert. Ein Klick springt zur Stelle. Mit den Häkchen legst du fest, was umbenannt wird.
 4. **Neuen Namen eingeben** – die Regeln werden beim Tippen geprüft. „Änderungen prüfen“ zeigt jede betroffene Zeile im Vorher-Nachher-Vergleich. Bis hierhin ist nichts verändert.
 5. **Umbenennen** – erst das Backup, dann die Änderung. Danach Projekt neu kompilieren, bei umbenannten Dateien vorher die Projektdateien neu erzeugen.
@@ -61,6 +61,34 @@ Auch Dateien sind Symbole. Eine Datei-Umbenennung startest du über den Stift ne
 - Klassen behalten ihren Namen. Um eine Klasse samt Dateien umzubenennen, die Klasse umbenennen und „Dateien mit umbenennen“ angehakt lassen.
 
 Dateinamen stehen in keinem Asset, Blueprints sind also nicht betroffen. Danach die Projektdateien neu erzeugen.
+
+## Modul umbenennen
+
+Der Ordner direkt unter `Source` – der, den der Unreal Editor unter „C++ Classes“ zeigt – ist ein **Modul**. Sein Name ist mehr als ein Ordnername, deshalb wird er als Ganzes umbenannt. Du startest über den Stift am Modulordner im Baum (er trägt das Etikett „Modul“), mit einem Klick auf das Export-Makro `MYGAME_API` in einem beliebigen Header oder über die Symbolsuche.
+
+Was zusammen geändert wird:
+
+| Stelle | Beispiel für `MyGame` → `Arena` |
+| --- | --- |
+| Modulordner | `Source/MyGame/` → `Source/Arena/` |
+| Build-Regeln | `MyGame.Build.cs` → `Arena.Build.cs`, samt Klasse `MyGame : ModuleRules` und Konstruktor |
+| Export-Makro | `MYGAME_API` → `ARENA_API` in jedem Header |
+| Modul-Makro | `IMPLEMENT_PRIMARY_GAME_MODULE(…, MyGame, …)`, `IMPLEMENT_MODULE(…, MyGame)` |
+| Projektdatei | der Eintrag unter `"Modules"` in der `.uproject` / `.uplugin` und `AdditionalDependencies` anderer Module |
+| Build-Targets | `ExtraModuleNames.Add("MyGame")` in jeder `*.Target.cs` |
+| Andere Module | `"MyGame"` in den Abhängigkeitslisten anderer `*.Build.cs`, auch in Plugins |
+| Moduldateien | `MyGame.h` / `MyGame.cpp` und ihre `#include`-Zeilen |
+| Pfade | `#include "MyGame/Public/…"`, `TEXT("/Script/MyGame.MyClass")`, `LoadModuleChecked<…>("MyGame")` |
+| Config | jedes `/Script/MyGame` in den `.ini`-Dateien unter `Config`: Abschnittsnamen, Klassenpfade, die neue Seite bestehender Redirects |
+
+Jede Stelle wird aufgelistet und lässt sich abwählen – bis auf die wenigen, die nur gemeinsam funktionieren (die `Build.cs`, ihre Rules-Klasse und der Moduleintrag der Projektdatei). Ein Text, der nur zufällig dem Modulnamen gleicht, steht unter „Möglich“ und bleibt unberührt, solange du ihn nicht anhakst.
+
+- **Blueprints:** Assets speichern das Modul als `/Script/MyGame`. Die App zeigt, wie viele Assets diesen Pfad enthalten, und trägt eine Zeile in die `DefaultEngine.ini` ein (bei einem Plugin-Modul in die `.ini` des Plugins), die alle Klassen, Structs und Enums des Moduls abdeckt: `+PackageRedirects=(OldName="/Script/MyGame",NewName="/Script/Arena")`. Über den Knopf **Blueprints** kann Unreal den neuen Pfad danach fest in diese Assets schreiben.
+- **Bleibt unverändert:** der Dateiname der `.uproject`, die Build-Targets (`MyGame.Target.cs`, `MyGameEditor.Target.cs` und ihre Klassen) und Namen, die den Modulnamen nur enthalten, etwa `FMyGameModule` oder `LogMyGame`. Die benennst du danach wie jedes andere Symbol oder jede andere Datei um.
+- **Regeln:** nur Buchstaben, Ziffern und Unterstriche, nicht der Name eines anderen Moduls im Projekt oder eines Engine-Moduls, und kein vorhandener Ordner dieses Namens.
+- **Den Ordner über dem Modul öffnen** – `Source` oder den Projektordner. Ist der geöffnete Ordner der Modulordner selbst, weist die App darauf hin und bietet an, den darüberliegenden zu öffnen.
+- **Danach:** Editor und IDE schließen, `Binaries` und `Intermediate` löschen, Projektdateien neu erzeugen und kompilieren.
+- Windows kann einen Ordner nicht umbenennen, solange ein anderes Programm eine Datei daraus geöffnet hat. Die App bricht dann ab, bevor sie etwas geändert hat.
 
 ## Werte und Texte in Masse ändern
 
@@ -111,12 +139,13 @@ Zwei Fälle brauchen Handarbeit im Editor und werden deshalb ausdrücklich angez
 
 ## Backups
 
-Vor jeder Umbenennung sichert die App alle Quelldateien des Ordners und die betroffene `.ini`. Die Backups liegen in `<Projekt>/Saved/UERefactorStudio/Backups`, also außerhalb von `Source`, damit Unreal die Kopien nicht mitkompiliert. Ohne `.uproject` liegen sie im Benutzerordner der App; der Pfad steht unten in der Statuszeile.
+Vor jeder Umbenennung sichert die App alle Quelldateien des Ordners, die Build-Regeln (`*.Build.cs`, `*.Target.cs`) und jede weitere Datei, die sie gleich ändert (`.ini`, `.uproject`). Die Backups liegen in `<Projekt>/Saved/UERefactorStudio/Backups`, also außerhalb von `Source`, damit Unreal die Kopien nicht mitkompiliert. Ohne `.uproject` liegen sie im Benutzerordner der App; der Pfad steht unten in der Statuszeile.
 
 - **Rückgängig** in der Kopfleiste nimmt die letzte Umbenennung zurück.
 - **Backups** zeigt alle Stände zum Wiederherstellen oder Löschen. „Jetzt sichern“ legt von Hand einen an.
 - Vor jedem Wiederherstellen wird der aktuelle Stand selbst gesichert. Auch das Zurückspielen lässt sich also zurücknehmen.
 - Schlägt eine Umbenennung mittendrin fehl, wird der gesicherte Stand sofort zurückgespielt.
+- Umbenannte Dateien und Ordner gehören dazu: Wer eine Modul-Umbenennung zurücknimmt, bekommt den Ordner zurück, und wer sie wiederholt, bekommt ihn wieder unter dem neuen Namen.
 
 ## Grenzen
 
@@ -133,18 +162,18 @@ Die App analysiert den Code selbst, ohne Compiler und ohne Engine-Header. Das ma
 ## Entwicklung
 
 ```
-npm test        # 25 End-to-End-Tests der Engine, ohne Abhängigkeiten
+npm test        # 29 End-to-End-Tests der Engine, ohne Abhängigkeiten
 npm start       # App starten (braucht npm install)
 npm run smoke   # App starten, Beispielprojekt öffnen, Symbol auswählen, beenden
 ```
 
-Die Tests arbeiten auf einer Kopie des Beispielprojekts und decken Auflösung, das Umbenennen von Symbolen, Dateien und Werten, Core Redirects, Backup und Wiederherstellen, Kodierungen, Blueprint-Erkennung, das Aktualisieren der Assets (mit Stellvertreter-Editor), beide Sprachen und schwierige Unreal-Konstrukte ab. Die Assets im Beispielprojekt sind Platzhalter mit einer Namenstabelle im Unreal-Format; sie lassen sich nicht im Editor öffnen.
+Die Tests arbeiten auf einer Kopie des Beispielprojekts und decken Auflösung, das Umbenennen von Symbolen, Dateien, Modulen und Werten, Core Redirects, Backup und Wiederherstellen, Kodierungen, Blueprint-Erkennung, das Aktualisieren der Assets (mit Stellvertreter-Editor), beide Sprachen und schwierige Unreal-Konstrukte ab. Die Assets im Beispielprojekt sind Platzhalter mit einer Namenstabelle im Unreal-Format; sie lassen sich nicht im Editor öffnen.
 
 Code, Kommentare und Tests sind auf Englisch geschrieben.
 
 ```
 main.js, preload.js   Fenster und Brücke zur Oberfläche (Electron)
-engine/               Lexer, Parser, Projekt-Index, Verwendungssuche, Werte, Dateien, Regeln, Blueprint-Erkennung,
+engine/               Lexer, Parser, Projekt-Index, Verwendungssuche, Werte, Dateien, Module, Regeln, Blueprint-Erkennung,
                       Engine-Anbindung, Umbenennen, Backups – reines Node.js ohne Abhängigkeiten
 engine/locales/       Übersetzungen (Englisch ist die Ausgangssprache)
 renderer/             Oberfläche (HTML, CSS, JavaScript ohne Framework)

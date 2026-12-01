@@ -14,6 +14,7 @@ const ENGINE_MEMBERS = new Set(['Tick', 'BeginPlay', 'EndPlay', 'GetWorld', 'Get
 const TYPE_KINDS = ['class', 'struct', 'interface', 'enum', 'delegate', 'typedef'];
 
 function renameBlock(P, sym) {
+  if (sym.kind === 'module') return require('./modules').moduleBlock(P, sym);
   if (!sym.declared || sym.kind === 'unknown') {
     return T('There is no declaration for this name in the chosen folder. It probably belongs to the engine or a plugin and cannot be renamed here.');
   }
@@ -47,6 +48,7 @@ function mapHasCI(map, name, ci) {
 function validateName(P, sym, newName, occs) {
   if (sym.kind === 'value') return require('./values').validateValue(sym, newName, occs);
   if (sym.kind === 'file') return require('./files').validateFileName(P, sym, newName);
+  if (sym.kind === 'module') return require('./modules').validateModuleName(P, sym, newName);
   const msgs = [];
   const err = (text) => msgs.push({ level: 'error', text });
   const warn = (text) => msgs.push({ level: 'warn', text });

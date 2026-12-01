@@ -28,6 +28,7 @@ function exposure(P, sym) {
 
   if (sym.kind === 'value') return { level: 'none', facts: require('./values').valueFacts(sym), reflected: false, isValue: true };
   if (sym.kind === 'file') return { level: 'none', facts: require('./files').fileFacts(sym), reflected: false, isFile: true };
+  if (sym.kind === 'module') return { level: 'reflected', facts: require('./modules').moduleFacts(P, sym), reflected: true, isModule: true };
   if (sym.kind === 'param' || sym.kind === 'local') {
     if (sym.kind === 'param') {
       const fns = [sym.scope.fn].concat(linkedFunctions(P, sym.scope.fn));
@@ -119,6 +120,7 @@ function iniPathFor(P) {
 
 // Core redirect for the new name. Syntax as in Epic's "Core Redirects" documentation.
 function redirectFor(P, sym, newName) {
+  if (sym.kind === 'module') return require('./modules').moduleRedirect(P, sym, newName);
   const exp = exposure(P, sym);
   if (!exp.reflected || !sym.rootDecl) return null;
   const mod = P.moduleOf(sym.rootDecl.file);
@@ -154,6 +156,7 @@ function redirectFor(P, sym, newName) {
 
 // What do we look for in the assets?
 function assetQuery(P, sym) {
+  if (sym.kind === 'module') return require('./modules').moduleAssetQuery(sym);
   const exp = exposure(P, sym);
   if (!exp.reflected || !sym.rootDecl || sym.kind === 'param' || sym.kind === 'local') return null;
   const mod = P.moduleOf(sym.rootDecl.file);
@@ -174,6 +177,7 @@ function assetQuery(P, sym) {
 }
 
 function verdict(exp, scan) {
+  if (exp.isModule) return require('./modules').moduleVerdict(exp, scan);
   if (exp.isFile) return { level: 'none', title: T('Blueprints do not need to be adjusted'), text: T('Only file names and #include lines change. Class and member names stay as they are.') };
   if (exp.isValue) return { level: 'none', title: T('Blueprints do not need to be adjusted'), text: T('A value in the C++ code changes. References in Blueprints work by name, not by this value.') };
   if (exp.level === 'none') return { level: 'none', title: T('Invisible to Blueprints'), text: T('Plain C++ without a U-macro. Blueprints and assets cannot use this symbol.') };

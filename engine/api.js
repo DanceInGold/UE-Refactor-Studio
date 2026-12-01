@@ -19,11 +19,13 @@ const { decode, encode, writeAtomic } = require('./textio');
 const Values = require('./values');
 const U = require('./unreal');
 const Files = require('./files');
+const Modules = require('./modules');
 
 const KIND_LABEL = {
   class: 'Class', struct: 'Struct', interface: 'Interface', enum: 'Enum', enumValue: 'Enum value', function: 'Function',
   variable: 'Variable', delegate: 'Delegate', typedef: 'Typ-Alias', macro: 'Macro', namespace: 'Namespace',
   global: 'Global variable', freeFunction: 'Free function', param: 'Parameter', local: 'Local variable', unknown: 'Unknown', value: 'Value', file: 'File',
+  module: 'Module',
 };
 const UE_TYPES = new Set(['FString', 'FName', 'FText', 'FVector', 'FRotator', 'FTransform', 'FQuat', 'FColor', 'FLinearColor',
   'TArray', 'TMap', 'TSet', 'TObjectPtr', 'TSubclassOf', 'TWeakObjectPtr', 'TSharedPtr', 'TSharedRef', 'TUniquePtr', 'TOptional',
@@ -77,7 +79,8 @@ function createApi(env) {
       for (const v of m.variables) { pushSym(f, v, v.owner ? 'variable' : 'global', v.owner); nVar++; }
       for (const d of f.tok.defines) symbols.push({ name: d.name, kind: 'macro', owner: null, fileId: f.id, offset: f.tok.starts[d.tok], ue: false });
     }
-    const modules = Array.from(new Set(P.files.map((f) => P.moduleOf(f)).filter(Boolean)));
+    const modules = P.modules.map((m) => ({ name: m.name, rel: m.rel, inRoot: m.inRoot }));
+    for (const m of modules) symbols.push({ name: m.name, kind: 'module', owner: null, fileId: null, offset: 0, ue: false });
     const pend = pendingFor(P);
     return {
       bp: { available: !!pend, pending: pend ? pend.load().length : 0 },
@@ -87,6 +90,37 @@ function createApi(env) {
       files: P.files.map((f) => ({ id: f.id, rel: f.rel, header: f.isHeader, size: f.size })),
       symbols,
     };
+  }
+
+  // Build rules, descriptors and .ini files: strings, numbers and comments only
+  function highlightAux(file) {
+    const tok = file.tok, text = tok.text, spans = [];
+    if (file.plain) {
+      for (let l = 0; l < tok.lineStarts.length; l++) {
+        const s = tok.lineStarts[l]; let e = l + 1 < tok.lineStarts.length ? tok.lineStarts[l + 1] - 1 : text.length;
+        if (text.charCodeAt(e - 1) === 13) e--;
+        const line = text.slice(s, e);
+        if (/^\s*[;#]/.test(line)) spans.push(s, e, HL.comment);
+        else if (/^\s*\[/.test(line)) spans.push(s, e, HL.type);
+        else { const eq = line.indexOf('='); if (eq > 0) spans.push(s, s + eq, HL.kw); }
+      }
+      return spans;
+    }
+    let c = 0; const nc = tok.comments.length / 2;
+    for (let i = 0; i < tok.n; i++) {
+      const s = tok.starts[i], e = tok.ends[i];
+      while (c < nc && tok.comments[c * 2] < s) { spans.push(tok.comments[c * 2], tok.comments[c * 2 + 1], HL.comment); c++; }
+      const ty = tok.types[i];
+      if (ty === TK.STR || ty === TK.CHR) spans.push(s, e, HL.str);
+      else if (ty === TK.NUM) spans.push(s, e, HL.num);
+      else if (ty === TK.ID) {
+        const w = text.slice(s, e);
+        if (/^(using|public|private|protected|class|new|string|base|if|else|return|true|false|null|void|static|bool|int)$/.test(w)) spans.push(s, e, HL.kw);
+        else if (/^[A-Z]/.test(w) && text.charCodeAt(e) !== 40) spans.push(s, e, HL.type);
+      }
+    }
+    while (c < nc) { spans.push(tok.comments[c * 2], tok.comments[c * 2 + 1], HL.comment); c++; }
+    return spans;
   }
 
   function highlight(P, file) {
@@ -178,8 +212,10 @@ function createApi(env) {
     }
     counts.files = fileSet.size; counts.excludedShown = Math.min(counts.excluded, 400);
     const d = sym.rootDecl;
-    let declFileId = null, declOffset = null, declLine = null;
-    if (sym.scope) { declFileId = sym.scope.file.id; declOffset = sym.scope.file.V.start(sym.scope.loc.k); }
+    let declFileId = null, declOffset = null, declLine = null, declLineText = null;
+    const md = sym.kind === 'module' ? Modules.moduleDecl(P, sym) : null;
+    if (md) { declFileId = md.file.id; declOffset = md.offset; declLineText = A.lineInfo(md.file, md.offset).lineText.trim(); }
+    else if (sym.scope) { declFileId = sym.scope.file.id; declOffset = sym.scope.file.V.start(sym.scope.loc.k); }
     else if (d && d.file) { declFileId = d.file.id; declOffset = d.kind === 'macro' ? d.file.tok.starts[d.tokIndex] : d.file.V.start(d.k); }
     if (declFileId !== null) declLine = lineOf(P.fileById(declFileId).tok, declOffset) + 1;
     const m = sym.macro;
@@ -201,11 +237,14 @@ function createApi(env) {
       notes.push(T('Each row shows which property or function it belongs to. Untick whatever should not move along.'));
     }
     if (sym.kind === 'file') notes.push(T('Files with the same base name (for example .h and .cpp) are renamed together. Untick a file to leave it as it is.'));
+    if (sym.kind === 'module') for (const n of Modules.moduleNotes(P, sym)) notes.push(n);
     return {
       symbol: {
         id: sym.id, name: sym.name, kind: sym.kind, kindLabel: sym.kind === 'value' ? (sym.key ? T('Value in U-macros') : T('Text in code')) : T(KIND_LABEL[sym.kind] || sym.kind), owner: sym.owner || null,
-        isValue: sym.kind === 'value', valueKey: sym.key || null, isFile: sym.kind === 'file',
-        declFileId, declOffset, declLine, declRel: declFileId !== null ? P.fileById(declFileId).rel : null, declText: declText(sym),
+        isValue: sym.kind === 'value', valueKey: sym.key || null, isFile: sym.kind === 'file', isModule: sym.kind === 'module',
+        apiMacro: sym.kind === 'module' ? Modules.apiMacro(sym.name) : null,
+        parentDir: sym.kind === 'module' && !sym.module.inRoot ? path.dirname(sym.module.dir) : null,
+        declFileId, declOffset, declLine, declRel: declFileId !== null ? P.fileById(declFileId).rel : null, declText: declLineText || declText(sym),
         family: sym.family ? Array.from(sym.family) : null,
         ue: m ? { macro: m.name, specs: m.order || [], meta: Array.from(m.meta.values()).map((x) => x.key) } : null,
         notes, block,
@@ -213,6 +252,7 @@ function createApi(env) {
       occurrences: all.map((o) => ({
         id: o.id, fileId: o.fileId, rel: o.rel, start: o.start, end: o.end, line: o.line, col: o.col, lineText: o.lineText,
         category: o.category, level: o.level, reason: o.reason, role: o.role, checked: o.checked, text: o.variant ? o.variant.text : null, title: o.title || null,
+        locked: !!o.locked,
       })),
       counts,
       fileRename: fileInfo ? { base: fileInfo.base, files: fileInfo.files.map((f) => f.rel), includes: fileInfo.includes.length } : null,
@@ -281,12 +321,13 @@ function createApi(env) {
     async getFile({ fileId }) {
       const P = need(); const file = P.fileById(fileId);
       if (!file) throw new Error(T('File not found.'));
+      if (file.aux) return { id: file.id, rel: file.rel, text: file.text, spans: highlightAux(file), outline: [], enc: file.enc, aux: true };
       return { id: file.id, rel: file.rel, text: file.text, spans: highlight(P, file), outline: outline(P, file), enc: file.enc };
     },
 
     async symbolAt({ fileId, offset }) {
       const P = need(); const file = P.fileById(fileId);
-      if (!file) return null;
+      if (!file || file.aux) return null;
       const sym = A.resolveAt(P, file, offset);
       return sym ? analysisPayload(P, sym) : null;
     },
@@ -294,8 +335,15 @@ function createApi(env) {
     // Rename a file: the symbol is the file's base name (MyActor for MyActor.h / MyActor.cpp)
     async symbolForFile({ fileId }) {
       const P = need(); const file = P.fileById(fileId);
-      if (!file) return null;
+      if (!file || file.aux) return null;
       const sym = Files.fileSymbol(P, Files.stem(file.name));
+      return sym ? analysisPayload(P, sym) : null;
+    },
+
+    // Rename a module: the folder with <Name>.Build.cs ("C++ Classes/<Name>" in the editor)
+    async symbolForModule({ name }) {
+      const P = need();
+      const sym = Modules.moduleSymbol(P, name);
       return sym ? analysisPayload(P, sym) : null;
     },
 
@@ -330,10 +378,11 @@ function createApi(env) {
       const P = need();
       if (P.refresh()) { state.cache.clear(); throw Object.assign(new Error(T('Files were changed outside the app. The analysis has been updated – please review the occurrences again.')), { code: 'STALE' }); }
       const { c, plan } = planFor(P, args);
-      if (!plan.count && !plan.fileRenames.length) throw new Error(T('No occurrence is selected.'));
+      if (!plan.count && !plan.fileRenames.length && !plan.dirRenames.length) throw new Error(T('No occurrence is selected.'));
       const isValue = c.sym.kind === 'value';
       const isFile = c.sym.kind === 'file';
-      const label = isValue ? (c.sym.key || T('Text')) + (' ' + T('“')) + plan.oldName + T('” → “') + plan.newName + T('”')
+      const isModule = c.sym.kind === 'module';
+      const label = isModule ? T('Module') + ' ' + plan.oldName + ' → ' + plan.newName : isValue ? (c.sym.key || T('Text')) + (' ' + T('“')) + plan.oldName + T('” → “') + plan.newName + T('”')
         : isFile ? T('File') + ' ' + plan.oldName + ' → ' + plan.newName
         : (c.sym.owner && ['function', 'variable', 'enumValue'].includes(c.sym.kind) ? c.sym.owner + '::' : '') + plan.oldName + ' → ' + plan.newName;
       // Before renaming, remember which assets use the old name (for "Update Blueprints")
@@ -357,14 +406,16 @@ function createApi(env) {
       }
       P.refresh(touched); state.cache.clear();
       const hints = [];
+      if (isModule) hints.push(T('Close the editor and your IDE, then delete the folders Binaries and Intermediate – they still contain the build of the old module.'));
       if (plan.fileRenames.length) hints.push(T('Files were renamed: regenerate the project files (right-click the .uproject → “Generate project files”).'));
       hints.push(isValue ? T('Recompile the project so the editor shows the new values.') : T('Recompile the project. Close the editor first, otherwise header changes are only partly picked up.'));
       if (plan.redirect && assetHits.length) hints.push((T('The core redirect is in') + ' ') + path.basename(plan.redirect.iniPath) + (' ' + T('– so the') + ' ') + assetHits.length + (' ' + T('affected assets keep working right away. Via “Blueprints” in the header, Unreal can write the new name permanently into these assets after compiling.')));
       else if (plan.redirect) hints.push((T('The core redirect is in') + ' ') + path.basename(plan.redirect.iniPath) + '.');
       else if (c.exp.reflected && assetHits.length) hints.push((T('Without a core redirect,') + ' ') + assetHits.length + (' ' + T('assets can no longer find the symbol. They have to be adjusted by hand in the editor.')));
       return Object.assign(result, {
-        label, hints, summary: summary(P), newName: plan.newName, renamedTo: plan.fileRenames.map((r) => r.toRel),
-        newSymbolId: isValue ? Values.makeSymbol(c.sym.key, plan.newName, c.sym.ctx).id : isFile ? 'f:' + plan.newName : null, assetHits: assetHits.length,
+        label, hints, summary: summary(P), newName: plan.newName, renamedTo: plan.fileRenames.map((r) => r.finalRel),
+        movedDirs: plan.dirRenames.map((d) => ({ fromRel: d.fromRel, toRel: d.toRel })),
+        newSymbolId: isValue ? Values.makeSymbol(c.sym.key, plan.newName, c.sym.ctx).id : isFile ? 'f:' + plan.newName : isModule ? 'mod:' + plan.newName : null, assetHits: assetHits.length,
       });
     },
 
@@ -499,12 +550,13 @@ function createApi(env) {
     },
     async createBackup({ label }) {
       const P = need(); P.refresh();
-      const m = state.backups.create({ root: P.root, files: P.files.map((f) => f.abs), label: label || T('Manual backup'), detail: P.files.length + (' ' + T('files')), kind: 'manual' });
+      const files = P.snapshotFiles();
+      const m = state.backups.create({ root: P.root, files, label: label || T('Manual backup'), detail: files.length + (' ' + T('files')), kind: 'manual' });
       return { id: m.id };
     },
     async restoreBackup({ id }) {
       const P = need(); P.refresh();
-      const r = state.backups.restore(id, P.files.map((f) => f.abs));
+      const r = state.backups.restore(id, P.snapshotFiles());
       P.refresh(new Set(P.files.map((f) => f.abs))); state.cache.clear();
       return Object.assign(r, { summary: summary(P) });
     },

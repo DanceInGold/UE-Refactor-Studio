@@ -490,6 +490,9 @@ function resolveAt(P, file, offset) {
   if (KEYWORDS.has(name)) return null;
   const k = file.V.pos[i];
   if (file.defineAt.has(i)) return macroSymbol(P, name);
+  // MYGAME_API and the name inside IMPLEMENT_…_MODULE(…) stand for the module
+  const ms = require('./modules').moduleSymbolAt(P, file, i);
+  if (ms) return ms;
   if (k >= 0) {
     const rec = file.declAt.get(k);
     if (rec) { const s = symbolFromRec(P, rec); if (s) return s; }
@@ -521,6 +524,7 @@ function symbolById(P, id) {
   const rest = id.slice(id.indexOf(':') + 1);
   if (kind === 'v') return require('./values').symbolFromId(id);
   if (kind === 'f') return require('./files').fileSymbol(P, rest);
+  if (kind === 'mod') return require('./modules').moduleSymbol(P, rest);
   if (kind === 'm') { const ix = rest.lastIndexOf('::'); return memberSymbol(P, rest.slice(0, ix), rest.slice(ix + 2)); }
   if (kind === 't') return typeSymbol(P, rest);
   if (kind === 'g') return globalSymbol(P, rest.split('@')[0]);
@@ -759,6 +763,7 @@ function analyze(P, sym, opts) {
   opts = opts || {};
   if (sym.kind === 'value') return require('./values').analyzeValue(P, sym);
   if (sym.kind === 'file') return require('./files').analyzeFile(P, sym);
+  if (sym.kind === 'module') return require('./modules').analyzeModule(P, sym);
   const occs = [];
   const files = sym.scope ? [sym.scope.file] : (sym.fileLocal ? [sym.fileLocal] : P.files);
   const reflected = !!sym.macro;
