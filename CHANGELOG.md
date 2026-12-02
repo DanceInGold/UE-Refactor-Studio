@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.1
+
+- Update Blueprints: the app checks whether the project has been compiled since the last change. If not, it explains why resaving would fail and offers "Compile, then resave" as one action.
+- When compiling or resaving fails, the dialog names the reason and shows the decisive log lines instead of only "failed".
+- The editor's log is written to `Saved/UERefactorStudio/Logs/ResavePackages.log` and shown from there. On macOS the dialog previously showed only the output of the editor's trace server.
+- Assets the editor did save count as updated even when it ends with an error code.
+
 ## 1.3.0
 
 - Rename a module (the folder below `Source`, shown in the editor under "C++ Classes"): the folder, `<Name>.Build.cs` with its rules class, the `<NAME>_API` macro, `IMPLEMENT_…_MODULE`, the module entry in the `.uproject` / `.uplugin`, `*.Target.cs`, dependencies of other modules, include paths and every `/Script/<Name>` path in code and `.ini` files change together. A package redirect keeps Blueprints loading.

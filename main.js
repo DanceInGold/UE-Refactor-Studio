@@ -58,7 +58,7 @@ function buildMenu() {
 function registerIpc() {
   ipcMain.handle('uers:api', async (_e, method, args) => {
     try {
-      if (typeof method !== 'string' || !Object.prototype.hasOwnProperty.call(api, method)) throw new Error('Unknown call: ' + method);
+      if (typeof method !== 'string' || method[0] === '_' || !Object.prototype.hasOwnProperty.call(api, method)) throw new Error('Unknown call: ' + method);
       return { ok: true, value: await api[method](args || {}) };
     } catch (err) {
       return { ok: false, error: err && err.message ? err.message : String(err), code: err && err.code ? err.code : null };

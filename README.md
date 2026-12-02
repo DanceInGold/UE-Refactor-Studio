@@ -120,6 +120,10 @@ On request the app adds a **core redirect** to `Config/DefaultEngine.ini` (`Clas
 1. **Compile project** – calls the engine's build script for the editor target. If you prefer building in your IDE, skip this step.
 2. **Resave assets** – starts `UnrealEditor-Cmd` with `-run=ResavePackages` for exactly the assets that contain the old name. Unreal loads them, applies the redirect and saves them.
 
+Step 2 only makes sense with the compiled state of the renamed code. The app therefore compares the project's libraries in `Binaries` with the sources: if the project has not been compiled since the last change, it says so and offers **Compile, then resave** as one action. Otherwise the editor would either quit right away or run the code from before the rename, where the new names do not exist.
+
+If a step fails, the dialog names the reason in plain words – project not compiled, compile errors, a Blueprint that no longer finds a function, a read-only asset, a crash – and lists the decisive log lines. The editor's complete log of the run is kept in `<Project>/Saved/UERefactorStudio/Logs/ResavePackages.log`.
+
 Afterwards the app reads the name tables again and shows per asset whether the old name is gone. Only then does it offer to remove the redirect. If the old name stays in an asset, simply keep the redirect – it costs nothing.
 
 - The engine is located through the `.uproject` (Epic Games Launcher, registry for source builds). If that fails, choose the engine folder once by hand.

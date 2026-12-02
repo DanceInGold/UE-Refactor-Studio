@@ -927,7 +927,7 @@
     if (!S.project) return;
     let st;
     try { st = await call('bpStatus'); } catch (e) { fail(e); return; }
-    S.bp = { st, sel: null, log: (st.log || []).slice(), running: null, autoCheckout: false };
+    S.bp = { st, sel: null, log: (st.log || []).slice(), running: null, autoCheckout: false, diag: null };
     drawBp();
   }
 
@@ -966,13 +966,28 @@
         '<button class="btn small" data-fin="' + it.id + '"' + (b.running ? ' disabled' : '') + (' title="' + T('Remove this entry from the list, the redirect stays') + '">') + (doneAll ? T('Resolved') : T('Remove from list')) + '</button></div></div>';
     }
     if (st.items.length) {
-      body += '<div class="bpx-steps"><button class="btn" id="bpx-build"' + (engOk && e.buildScript && !b.running ? '' : ' disabled') + ('>' + T('1. Compile project') + '</button>') +
-        '<button class="btn primary" id="bpx-resave"' + (engOk && e.editorCmd && b.sel.size && !b.running ? '' : ' disabled') + ('>' + T('2. Resave assets (')) + b.sel.size + ')</button>' +
+      // the compiled project has to contain the new names before Unreal may touch the assets
+      const needBuild = !!(st.build && st.build.blocking);
+      if (needBuild) body += '<div class="callout warn">' + I.warn + '<div><b>' + T('Compile first.') + '</b> ' + esc(st.build.text) + '</div></div>';
+      const canBuild = engOk && e.buildScript && !b.running, canSave = engOk && e.editorCmd && b.sel.size && !b.running;
+      body += '<div class="bpx-steps">' + (needBuild
+        ? '<button class="btn primary" id="bpx-both"' + (canBuild && canSave ? '' : ' disabled') + ('>' + T('Compile, then resave assets (')) + b.sel.size + ')</button>' +
+          '<button class="btn" id="bpx-build"' + (canBuild ? '' : ' disabled') + ('>' + T('Compile only') + '</button>') +
+          '<button class="btn" id="bpx-force"' + (canSave ? '' : ' disabled') + (' title="' + T('Only if you have just compiled the project yourself, for example in your IDE') + '">' + T('Resave without compiling') + '</button>')
+        : '<button class="btn" id="bpx-build"' + (canBuild ? '' : ' disabled') + ('>' + T('1. Compile project') + '</button>') +
+          '<button class="btn primary" id="bpx-resave"' + (canSave ? '' : ' disabled') + ('>' + T('2. Resave assets (')) + b.sel.size + ')</button>') +
         (b.running ? ('<button class="btn danger" id="bpx-cancel">' + T('Cancel') + '</button>') : '') +
         '<label class="ck"><input type="checkbox" id="bpx-co"' + (b.autoCheckout ? ' checked' : '') + (b.running ? ' disabled' : '') + ('>' + T('Check out files automatically (Perforce, Plastic)') + '</label></div>') +
         '<div class="note">' + I.warn + ('<span>' + T('Close the Unreal Editor first. Step 2 needs the compiled state with the new names – either through step 1 or as usual in your IDE. The assets are backed up before saving.') + '</span></div>');
       if (engOk && (!e.editorCmd || !e.buildScript)) body += '<div class="note block" style="margin-top:8px">' + I.err + '<span>' + (!e.editorCmd ? (T('UnrealEditor-Cmd is missing in this engine folder (Engine/Binaries).') + ' ') : '') + (!e.buildScript ? T('The build script under Engine/Build/BatchFiles is missing.') : '') + '</span></div>';
       if (st.commands.build || st.commands.resave) body += '<div style="margin-top:10px">' + (st.commands.build ? ('<p class="bpx-cmd"><b>' + T('Step 1 runs:') + '</b> ') + esc(st.commands.build) + '</p>' : '') + (st.commands.resave ? ('<p class="bpx-cmd"><b>' + T('Step 2 runs:') + '</b> ') + esc(st.commands.resave) + '</p>' : '') + '</div>';
+    }
+    if (b.diag && !b.running) {
+      const d = b.diag;
+      body += '<div class="callout ' + (d.updated ? 'warn' : 'err') + ' bpx-diag">' + (d.updated ? I.warn : I.err) + '<div><b>' + esc(d.title) + '</b>' +
+        d.causes.map((c) => '<p>' + esc(c) + '</p>').join('') +
+        (d.errors.length ? '<ul>' + d.errors.map((x) => '<li><code>' + esc(x) + '</code></li>').join('') + '</ul>' : '') +
+        (d.logFile ? '<p><button class="btn small" id="bpx-openlog">' + T('Show the complete log file') + '</button></p>' : '') + '</div></div>';
     }
     if (b.log.length || b.running) body += '<pre class="bpx-log" id="bpx-log">' + esc(b.log.join('\n')) + (b.log.length ? '\n' : '') + '</pre>';
     const m = openModal(head + '<div class="modal-body">' + body + '</div><div class="modal-foot"><span class="sp">' + (b.running ? (b.running === 'build' ? T('Compiling … this can take a few minutes.') : T('Unreal is saving the assets …')) : '') + '</span><button class="btn primary" data-x' + (b.running ? ' disabled' : '') + ('>' + T('Close') + '</button></div>'));
@@ -988,17 +1003,38 @@
     if ($('#bpx-co', m)) $('#bpx-co', m).onchange = (ev) => { b.autoCheckout = ev.target.checked; };
     if ($('#bpx-build', m)) $('#bpx-build', m).onclick = () => bpRun('build');
     if ($('#bpx-resave', m)) $('#bpx-resave', m).onclick = () => bpRun('resave');
+    if ($('#bpx-both', m)) $('#bpx-both', m).onclick = () => bpRun('both');
+    if ($('#bpx-force', m)) $('#bpx-force', m).onclick = () => bpRun('resave', true);
+    if ($('#bpx-openlog', m)) $('#bpx-openlog', m).onclick = () => api.reveal(b.diag.logFile);
     if ($('#bpx-cancel', m)) $('#bpx-cancel', m).onclick = () => call('bpCancel').catch(() => {});
   }
 
-  async function bpRun(step) {
+  // step: 'build', 'resave' or 'both' (compile and, if that worked, resave)
+  async function bpRun(step, force) {
     const b = S.bp; if (!b || b.running) return;
-    b.running = step; b.log = []; S.busy = true; drawBp();
-    try {
-      const r = await call('bpRun', { step, assets: Array.from(b.sel), autoCheckout: b.autoCheckout });
+    const assets = Array.from(b.sel || []);
+    b.log = []; b.diag = null; S.busy = true;
+    const one = async (st, forced) => {
+      b.running = st; drawBp();
+      const r = await call('bpRun', { step: st, assets, autoCheckout: b.autoCheckout, force: forced });
       bpSync(r.status);
-      if (r.ok) toast(step === 'build' ? T('Compilation finished') : T('Assets resaved'), 'ok');
-      else toast((step === 'build' ? T('Compiling') : T('Resaving')) + (' ' + T('failed. See the log for details.')), 'error');
+      if (!r.ok && !r.cancelled) {
+        const d = r.diagnosis || { causes: [], errors: [] };
+        b.diag = {
+          updated: !!r.updated, causes: d.causes, errors: d.errors, logFile: r.logFile || null,
+          title: r.updated ? T('The assets were saved, but the editor reported errors.') : st === 'build' ? T('Compiling failed.') : r.written ? T('Only some of the assets were saved.') : T('The assets were not saved.'),
+        };
+      }
+      return r;
+    };
+    try {
+      let r = null;
+      if (step === 'both') { r = await one('build'); if (r.ok) r = await one('resave', true); } // the log simply continues
+      else r = await one(step, !!force);
+      const last = b.running;
+      if (r.ok) toast(last === 'build' ? T('Compilation finished') : T('Assets resaved'), 'ok');
+      else if (r.updated) toast(T('Assets resaved – the editor reported errors, see the details'), 'warn');
+      else if (!r.cancelled) toast((last === 'build' ? T('Compiling') : T('Resaving')) + (' ' + T('failed. See the log for details.')), 'error');
     } catch (err) { fail(err); } finally { b.running = null; S.busy = false; b.sel = null; if (!$('#overlay').hidden) drawBp(); }
   }
 

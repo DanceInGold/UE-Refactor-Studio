@@ -519,14 +519,60 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     const b = await env.api.bpRun({ step: 'build' });
     assert.ok(b.ok && logs.includes('Build ok') && logs.some((l) => /DemoProjectEditor/.test(l) && /-Project=/.test(l)));
     await assert.rejects(() => env.api.bpRun({ step: 'resave', assets: ['../../etc/passwd'] }), /No asset is selected/);
-    // the editor reports an error: nothing counts as done
-    fs.writeFileSync(path.join(env.root, 'FAIL_RESAVE'), '');
-    let run = await env.api.bpRun({ step: 'resave', assets: st.items[0].assets.map((x) => x.rel) });
+    const sel = st.items[0].assets.map((x) => x.rel);
+    // not compiled yet: the editor would quit at once, so resaving is refused with the reason
+    env.api._forgetBuild();
+    st = await env.api.bpStatus();
+    assert.strictEqual(st.build.state, 'missing');
+    await assert.rejects(() => env.api.bpRun({ step: 'resave', assets: sel }), /has not been compiled for the editor yet.*DemoProject/);
+    const plat = process.platform === 'win32' ? 'Win64' : process.platform === 'darwin' ? 'Mac' : 'Linux';
+    const lib = 'UnrealEditor-DemoProject' + (process.platform === 'win32' ? '.dll' : process.platform === 'darwin' ? '.dylib' : '.so');
+    const bin = path.join(env.root, 'Binaries', plat);
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, 'UnrealEditor.modules'), JSON.stringify({ BuildId: '1', Modules: { DemoProject: lib } }));
+    fs.writeFileSync(path.join(bin, lib), 'binary');
+    // an old library is fine as long as the last build through the app is newer than every source file
+    const old = new Date(Date.now() - 3600e3); fs.utimesSync(path.join(bin, lib), old, old);
+    assert.strictEqual((await env.api.bpStatus()).build.state, 'stale');
+    assert.ok((await env.api.bpRun({ step: 'build' })).ok);
+    assert.strictEqual((await env.api.bpStatus()).build.state, 'ok');
+    // a source file changes afterwards: the editor would run the code from before the change
+    const hdr = path.join(env.src, 'DemoProject/Public/HealthComponent.h');
+    const soon = new Date(Date.now() + 4000); fs.utimesSync(hdr, soon, soon);
+    st = await env.api.bpStatus();
+    assert.strictEqual(st.build.state, 'stale');
+    assert.ok(st.build.text.includes('Source/DemoProject/Public/HealthComponent.h was changed after the last build'), st.build.text);
+    await assert.rejects(() => env.api.bpRun({ step: 'resave', assets: sel }), /older than the sources/);
+    const now = new Date(Date.now() + 9000); fs.utimesSync(path.join(bin, lib), now, now); // compiled, for example in the IDE
+    assert.strictEqual((await env.api.bpStatus()).build.state, 'ok');
+    // the editor refuses to start and prints nothing but the trace server chatter: the log file tells why
+    fs.writeFileSync(path.join(env.root, 'FAIL_RESAVE'), ''); fs.writeFileSync(path.join(env.root, 'LOG_TO_FILE'), '');
+    logs.length = 0;
+    let run = await env.api.bpRun({ step: 'resave', assets: sel });
     assert.strictEqual(run.ok, false);
     assert.strictEqual(run.status.items[0].open, 2);
+    assert.ok(run.diagnosis.causes.some((c) => /Compile the project, then resave again/.test(c)), JSON.stringify(run.diagnosis));
+    assert.deepStrictEqual(run.diagnosis.errors, ['LogInit: Warning: Incompatible or missing module: DemoProject']);
+    assert.ok(run.logFile && run.logFile.endsWith('ResavePackages.log'));
+    assert.ok(logs.some((l) => l.includes('Incompatible or missing module')), 'the log file is shown although stdout had nothing');
+    assert.ok(logs.some((l) => l.includes('-abslog=') && l.includes('ResavePackages.log')));
     fs.unlinkSync(path.join(env.root, 'FAIL_RESAVE'));
-    run = await env.api.bpRun({ step: 'resave', assets: st.items[0].assets.map((x) => x.rel) });
+    // the editor saves the assets but ends with an error from a Blueprint: the assets still count as updated
+    fs.writeFileSync(path.join(env.root, 'BP_ERROR'), '');
+    run = await env.api.bpRun({ step: 'resave', assets: sel });
+    assert.strictEqual(run.ok, false); assert.strictEqual(run.updated, true); assert.strictEqual(run.written, 2); assert.strictEqual(run.remaining, 0);
+    assert.ok(run.diagnosis.causes.some((c) => /Blueprint may not compile/.test(c)));
+    assert.strictEqual(run.diagnosis.errors.length, 2);
+    fs.unlinkSync(path.join(env.root, 'BP_ERROR')); fs.unlinkSync(path.join(env.root, 'LOG_TO_FILE'));
+    // back to the state before, then the normal case with the log on stdout
+    await env.api.restoreBackup({ id: run.backupId });
+    st = await env.api.bpStatus();
+    assert.strictEqual(st.items[0].open, 2, 'the asset backup brought the old names back');
+    logs.length = 0;
+    run = await env.api.bpRun({ step: 'resave', assets: sel });
     assert.ok(run.ok, logs.join('\n'));
+    assert.strictEqual(run.diagnosis, null);
+    assert.strictEqual(logs.filter((l) => l.includes('[REPORT] done')).length, 1, 'no duplicate lines from the log file');
     assert.ok(logs.some((l) => l.includes('-Package=/Game/Blueprints/BP_DemoCharacter') && l.includes('-Package=/Game/Maps/Arena') && l.includes('-run=ResavePackages')));
     assert.strictEqual(run.status.items[0].open, 0, 'the old name is gone from all assets');
     assert.ok(readNameTable(bpFile).names.includes('HitPoints') && !readNameTable(bpFile).names.includes('Health'));

@@ -33,7 +33,7 @@ const UE_TYPES = new Set(['FString', 'FName', 'FText', 'FVector', 'FRotator', 'F
 const HL = { plain: 0, kw: 1, type: 2, fn: 3, macro: 4, num: 5, str: 6, comment: 7, pp: 8, umacro: 9, dim: 10, val: 11, inc: 12 };
 
 function createApi(env) {
-  const state = { project: null, assets: new AssetIndex(), backups: null, cache: new Map(), settings: null, tool: { child: null, log: [] } };
+  const state = { project: null, assets: new AssetIndex(), backups: null, cache: new Map(), settings: null, tool: { child: null, log: [] }, builtOk: new Map() };
   const pendingFor = (P) => (P.projectRoot && !P.isPlugin ? new U.Pending(path.join(P.projectRoot, 'Saved', 'UERefactorStudio', 'pending.json')) : null);
   const settingsFile = path.join(env.userDataDir, 'settings.json');
   const emit = (name, payload) => { try { if (env.emit) env.emit(name, payload); } catch (e) { /* window closed */ } };
@@ -93,6 +93,19 @@ function createApi(env) {
   }
 
   // Build rules, descriptors and .ini files: strings, numbers and comments only
+  // State of the compiled project, in words. blocking: resaving assets now would be wrong.
+  function buildInfo(P, eng) {
+    const b = U.buildState(P, eng && eng.root && !eng.invalid ? eng.root : null);
+    // a build that just succeeded through this app counts – even when the linker left a library untouched
+    // or the libraries are not where this check expects them
+    if (b.state !== 'ok' && state.builtOk.get(P.projectRoot) > (b.sourcesAt || 0)) b.state = 'ok';
+    let text = null;
+    if (b.state === 'missing' && b.otherEngine) text = T('The project was compiled with a different build of the engine. Compile it again first – otherwise the editor refuses to start.');
+    else if (b.state === 'missing') text = T('The project has not been compiled for the editor yet (missing in {0}: {1}). Compile it first – without these libraries the editor quits right away.', b.binRel, b.missing.join(', '));
+    else if (b.state === 'stale') text = T('The compiled project is older than the sources ({0} was changed after the last build). Compile first – otherwise the editor runs the code from before the rename and cannot find the new names.', b.file);
+    return { state: b.state, blocking: b.state === 'missing' || b.state === 'stale', text };
+  }
+
   function highlightAux(file) {
     const tok = file.tok, text = tok.text, spans = [];
     if (file.plain) {
@@ -459,6 +472,7 @@ function createApi(env) {
         available: true, items, target: U.editorTarget(P), projectFile: P.projectFile,
         engine: eng ? { root: eng.root || null, source: eng.source || null, version: eng.version || null, assoc: eng.assoc || null, missing: !!eng.missing, invalid: !!eng.invalid, editorCmd: t.editorCmd, buildScript: t.buildScript } : null,
         commands: { build: t.buildScript ? U.buildCommand(P, eng, t).display : null, resave: t.editorCmd && openAbs.size ? U.resaveCommand(P, eng, t, Array.from(openAbs), {}).display : null },
+        build: buildInfo(P, eng),
         running: !!state.tool.child, log: state.tool.log.slice(-400),
       };
     },
@@ -475,7 +489,7 @@ function createApi(env) {
       return api.bpStatus();
     },
 
-    async bpRun({ step, assets, autoCheckout }) {
+    async bpRun({ step, assets, autoCheckout, force }) {
       const P = need(); const pend = pendingFor(P);
       if (!pend) throw new Error(T('No .uproject was found for this folder.'));
       if (state.tool.child) throw new Error(T('Another task is already running.'));
@@ -494,6 +508,9 @@ function createApi(env) {
         for (const rel of assets || []) { const a = path.resolve(P.projectRoot, rel); if (a.startsWith(base) && /\.(uasset|umap)$/i.test(a) && fs.existsSync(a)) { abs.push(a); rels.push(rel); } }
         if (!abs.length) throw new Error(T('No asset is selected.'));
         if (!tools.editorCmd && !over) throw new Error(T('UnrealEditor-Cmd was not found in the engine (Engine/Binaries).'));
+        // never let the editor resave assets with binaries from before the rename
+        const bi = buildInfo(P, eng);
+        if (bi.blocking && !force) { const e = new Error(bi.text); e.code = 'NOT_BUILT'; throw e; }
         spec = U.resaveCommand(P, eng, tools, abs, { autoCheckout });
         const b = state.backups.create({ root: P.root, files: [], extra: abs.concat([pend.file]), kind: 'assets', label: T('Assets before resaving'), detail: abs.length + (abs.length === 1 ? (' ' + T('asset')) : (' ' + T('assets'))) });
         backupId = b.id;
@@ -501,19 +518,40 @@ function createApi(env) {
       if (over) spec = Object.assign({}, spec, { cmd: over[0], args: over.slice(1).concat(spec.args), script: false });
       spec.cwd = P.projectRoot;
       state.tool.log = [];
-      const line = (l) => { state.tool.log.push(l); if (state.tool.log.length > 3000) state.tool.log.shift(); emit('toollog', { line: l }); };
+      const all = []; // complete output of this run, for the diagnosis
+      const line = (l) => { all.push(l); if (all.length > 20000) all.shift(); state.tool.log.push(l); if (state.tool.log.length > 3000) state.tool.log.shift(); emit('toollog', { line: l }); };
       line('> ' + spec.display);
+      const stat = (rel) => { try { const st = fs.statSync(path.join(P.projectRoot, rel)); return st.size + ':' + st.mtimeMs; } catch (e) { return null; } };
+      const before = new Map(rels.map((rel) => [rel, stat(rel)]));
       state.tool.child = true;
       const r = await U.run(spec, line, state.tool);
       state.tool.child = null;
       line(r.code === 0 ? T('Done.') : (T('Exited with code') + ' ') + r.code + (r.signal ? (' ' + T('(cancelled)')) : '') + '.');
-      if (step === 'resave' && r.code === 0) {
-        const set = new Set(rels), items = pend.load();
+      // an asset counts as resaved when the editor really wrote it – whatever the exit code says
+      const written = rels.filter((rel) => stat(rel) !== before.get(rel));
+      if (step === 'resave' && written.length) {
+        const set = new Set(written), items = pend.load();
         for (const it of items) for (const a of it.assets) if (set.has(a.rel)) a.resaved = true;
         pend.save(items);
       }
-      return { code: r.code, ok: r.code === 0, backupId, status: await api.bpStatus() };
+      if (step === 'build' && r.code === 0) state.builtOk.set(P.projectRoot, Date.now());
+      const status = await api.bpStatus();
+      let diagnosis = null, logFile = null;
+      if (step === 'resave' && spec.tailFile && fs.existsSync(spec.tailFile)) logFile = spec.tailFile;
+      if (r.code !== 0 && !r.signal) {
+        diagnosis = U.diagnose(step, (logFile ? U.readLog(logFile) + '\n' : '') + all.join('\n'), r.code);
+        for (const c of diagnosis.causes) line('→ ' + c);
+      }
+      const stillOpen = new Set(); for (const it of status.items) for (const a of it.assets) if (a.open) stillOpen.add(a.rel);
+      const remaining = rels.filter((rel) => stillOpen.has(rel)).length;
+      return {
+        code: r.code, ok: r.code === 0, cancelled: !!r.signal, backupId, status, diagnosis, logFile,
+        written: written.length, remaining, updated: step === 'resave' && rels.length > 0 && remaining === 0 && written.length > 0,
+      };
     },
+
+    // tests only: forget that a build ran in this session
+    _forgetBuild() { state.builtOk.clear(); },
 
     async bpCancel() {
       const c = state.tool.child;

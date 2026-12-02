@@ -343,6 +343,13 @@ input[type="checkbox"]:disabled { opacity: .4; cursor: default; }
 .dsep { height: 5px; background: var(--panel); border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
 .callout { display: flex; gap: 10px; padding: 9px 11px; border-radius: 9px; background: var(--blue-soft); margin-bottom: 12px; font-size: 12.5px; color: var(--muted); }
 .callout.warn { background: var(--likely-soft); }
+.callout.err { background: var(--danger-soft); }
+.callout.err > svg { color: var(--danger); }
+.bpx-diag p { margin: 5px 0 0; }
+.bpx-diag ul { margin: 7px 0 0; padding-left: 16px; }
+.bpx-diag li { margin-top: 3px; }
+.bpx-diag code { font: 11.5px/1.45 var(--mono); color: var(--text); overflow-wrap: anywhere; user-select: text; }
+.bpx-diag > div { min-width: 0; }
 .callout b { color: var(--text); }
 .callout .redirect { display: block; margin-top: 3px; overflow-wrap: anywhere; }
 .bk { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; padding: 10px 2px; border-bottom: 1px solid var(--line); }
@@ -385,3 +392,4 @@ input[type="checkbox"]:disabled { opacity: .4; cursor: default; }
 .toast { max-width: 460px; padding: 10px 13px; border-radius: 10px; background: var(--raised); border: 1px solid var(--line-strong); box-shadow: var(--shadow); font-size: 12.5px; }
 .toast.error { border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
 .toast.ok { border-color: color-mix(in srgb, var(--sure) 55%, transparent); }
+.toast.warn { border-color: color-mix(in srgb, var(--likely) 55%, transparent); }
