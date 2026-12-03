@@ -20,6 +20,7 @@ const Values = require('./values');
 const U = require('./unreal');
 const Files = require('./files');
 const Modules = require('./modules');
+const Batch = require('./batch');
 
 const KIND_LABEL = {
   class: 'Class', struct: 'Struct', interface: 'Interface', enum: 'Enum', enumValue: 'Enum value', function: 'Function',
@@ -33,7 +34,7 @@ const UE_TYPES = new Set(['FString', 'FName', 'FText', 'FVector', 'FRotator', 'F
 const HL = { plain: 0, kw: 1, type: 2, fn: 3, macro: 4, num: 5, str: 6, comment: 7, pp: 8, umacro: 9, dim: 10, val: 11, inc: 12 };
 
 function createApi(env) {
-  const state = { project: null, assets: new AssetIndex(), backups: null, cache: new Map(), settings: null, tool: { child: null, log: [] }, builtOk: new Map() };
+  const state = { project: null, assets: new AssetIndex(), backups: null, cache: new Map(), settings: null, tool: { child: null, log: [] }, builtOk: new Map(), batch: null };
   const pendingFor = (P) => (P.projectRoot && !P.isPlugin ? new U.Pending(path.join(P.projectRoot, 'Saved', 'UERefactorStudio', 'pending.json')) : null);
   const settingsFile = path.join(env.userDataDir, 'settings.json');
   const emit = (name, payload) => { try { if (env.emit) env.emit(name, payload); } catch (e) { /* window closed */ } };
@@ -586,6 +587,69 @@ function createApi(env) {
       pend.save(items.filter((x) => x.id !== id));
       return api.bpStatus();
     },
+    // ---- batch tools: randomise function names / strip comments ----
+
+    // How many functions and comments a batch run would touch, for the scope picker.
+    async batchInfo({ fileIds }) {
+      const P = need();
+      const fns = Batch.collectFunctions(P, { fileIds: fileIds || null });
+      let comments = 0, commentFiles = 0;
+      const set = fileIds ? new Set(fileIds) : null;
+      for (const f of P.files) {
+        if (f.aux) continue;
+        if (set && !set.has(f.id)) continue;
+        const n = f.tok.comments.length / 2;
+        if (n) { comments += n; commentFiles++; }
+      }
+      return { functions: fns.length, comments, commentFiles, totalFiles: P.files.filter((f) => !f.aux).length };
+    },
+
+    // Randomise every function name (optionally only in the chosen files).
+    // mode 'preview' returns the before/after and the full old→new mapping and
+    // caches the plan; mode 'apply' executes the cached plan under one backup.
+    async batchRandomize({ fileIds, addRedirect, includeFree, mode, seed }) {
+      const P = need();
+      if (mode === 'apply') {
+        if (P.refresh()) { state.cache.clear(); state.batch = null; throw Object.assign(new Error(T('Files were changed outside the app. Please run the preview again.')), { code: 'STALE' }); }
+        const b = state.batch;
+        if (!b || b.kind !== 'randomize') throw new Error(T('Please run the preview again.'));
+        const label = T('Randomise function names') + ' (' + b.plan.mapping.length + ')';
+        const result = Batch.applyBatchPlan(P, b.plan, state.backups, label, []);
+        state.batch = null;
+        P.refresh(new Set(Array.from(b.plan.merged.perFile.keys()).map((id) => { const f = P.fileById(id); return f ? f.abs : null; }).filter(Boolean)));
+        state.cache.clear();
+        const hints = [
+          T('Recompile the project. Close the editor first, otherwise header changes are only partly picked up.'),
+          result.redirects ? (result.redirects + (' ' + T('core redirects were added so Blueprints keep working. Via “Blueprints” in the header, Unreal can write the new names permanently into the assets after compiling.'))) : T('Reflected functions received a core redirect where needed.'),
+        ];
+        return Object.assign(result, { label, hints, summary: summary(P) });
+      }
+      if (P.refresh()) state.cache.clear();
+      const plan = Batch.buildRandomPlan(P, { fileIds: fileIds || null, addRedirect: addRedirect !== false, includeFree: includeFree !== false, seed });
+      state.batch = { kind: 'randomize', plan };
+      return Batch.preview(P, plan);
+    },
+
+    // Remove every comment (optionally only in the chosen files; keepDoc leaves /** */ and /// alone).
+    async stripComments({ fileIds, keepDoc, mode }) {
+      const P = need();
+      if (mode === 'apply') {
+        if (P.refresh()) { state.cache.clear(); state.batch = null; throw Object.assign(new Error(T('Files were changed outside the app. Please run the preview again.')), { code: 'STALE' }); }
+        const b = state.batch;
+        if (!b || b.kind !== 'stripComments') throw new Error(T('Please run the preview again.'));
+        const label = T('Remove comments') + ' (' + b.plan.count + ')';
+        const result = Batch.applyBatchPlan(P, b.plan, state.backups, label, []);
+        state.batch = null;
+        P.refresh(new Set(Array.from(b.plan.perFile.keys()).map((id) => { const f = P.fileById(id); return f ? f.abs : null; }).filter(Boolean)));
+        state.cache.clear();
+        return Object.assign(result, { label, hints: [T('Comments were removed from the source files. Recompile to be safe.')], summary: summary(P) });
+      }
+      if (P.refresh()) state.cache.clear();
+      const plan = Batch.buildStripCommentsPlan(P, { fileIds: fileIds || null, keepDoc: !!keepDoc });
+      state.batch = { kind: 'stripComments', plan };
+      return Batch.preview(P, plan);
+    },
+
     async createBackup({ label }) {
       const P = need(); P.refresh();
       const files = P.snapshotFiles();

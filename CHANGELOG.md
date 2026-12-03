@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+
+- Batch tools, reachable through the new **Tools** button in the header bar. Both run across the whole project or a chosen set of files, show a full before/after preview and are backed up and undoable like any rename.
+- **Randomise function names:** every function gets a new, unique random name. Built on the same analysis as a single rename, so declaration, every definition, calls across all files, the `_Implementation` / `_Validate` / `Execute_` variants, qualified calls and reflection name-texts all change together. Reflected `UFUNCTION`s get a `FunctionRedirects` line in `DefaultEngine.ini` so Blueprints keep working. Input-action strings and display texts are left untouched; constructors, destructors, operators and engine overrides are skipped.
+- **Remove comments:** deletes every comment while leaving strings and code untouched, with an option to keep documentation comments (`/** */`, `///`).
+
 ## 1.3.1
 
 - Update Blueprints: the app checks whether the project has been compiled since the last change. If not, it explains why resaving would fail and offers "Compile, then resave" as one action.

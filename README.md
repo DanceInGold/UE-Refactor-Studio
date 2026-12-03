@@ -104,6 +104,15 @@ Example: moving properties into another category. Clicking `"Health"` in any `Ca
 
 If the new value contains spaces or special characters, unquoted places get quotes automatically. Values need no core redirect: categories and display names are editor display only.
 
+## Batch tools
+
+The **Tools** button in the header bar runs a change across many files at once. The whole source folder is backed up first, and the result can be undone like any rename.
+
+- **Randomise function names** gives every function in the project a new random name. It is built on the same analysis as a single rename, so it keeps the project consistent: the declaration, every definition, every call across all files, the `_Implementation` / `_Validate` / `Execute_` variants, qualified calls (`Super::`, `MyClass::`) and name-as-text references used by reflection all change together. Each new name is unique and passes the C++ and Unreal naming rules. For reflected functions (`UFUNCTION`) a `+FunctionRedirects=…` line is added to `DefaultEngine.ini` so existing Blueprints keep calling the right function; afterwards the **Blueprints** button can write the new names permanently into the assets. Input-action strings such as `BindAxis("MoveForward", …)` and display texts are left untouched – only the C++ function and its references change. Constructors, destructors, operators and functions that override the engine are skipped.
+- **Remove comments** deletes every comment from the source files. Strings and code are never touched, a line comment takes its own blank line with it, and *Keep documentation comments* leaves `/** … */` and `///` in place.
+
+Both tools work on the whole project or on a set of files you pick, show a full before/after preview, and report exactly what they changed.
+
 ## Blueprints
 
 The app answers two questions separately:
