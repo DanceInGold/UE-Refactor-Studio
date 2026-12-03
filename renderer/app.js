@@ -67,6 +67,7 @@
     $('#btn-search').onclick = openPalette;
     $('#btn-refresh').onclick = () => refresh(true);
     $('#btn-backups').onclick = openBackups;
+    $('#btn-tools').onclick = openTools;
     $('#btn-bp').onclick = openBp;
     api.on('toollog', (p) => { if (!S.bp) return; S.bp.log.push(p.line); const pre = $('#bpx-log'); if (pre) { pre.textContent += p.line + '\n'; pre.scrollTop = pre.scrollHeight; } });
     $('#btn-undo').onclick = undoLast;
@@ -179,7 +180,7 @@
     $('#welcome').hidden = has; $('#work').hidden = !has;
     $('#btn-search').style.visibility = has ? '' : 'hidden';
     $('#btn-folder').style.display = has ? '' : 'none';
-    ['#btn-refresh', '#btn-backups', '#btn-bp'].forEach((s) => { $(s).disabled = !has; });
+    ['#btn-refresh', '#btn-backups', '#btn-bp', '#btn-tools'].forEach((s) => { $(s).disabled = !has; });
     const pend = has && S.project.bp ? S.project.bp.pending : 0;
     $('#bp-badge').hidden = !pend; $('#bp-badge').textContent = pend;
     $('#btn-undo').disabled = !S.lastBackup;
@@ -895,7 +896,7 @@
     if (!S.project) return;
     let data;
     try { data = await call('listBackups'); } catch (e) { fail(e); return; }
-    const TAG = { rename: T('Rename'), manual: T('Manual'), 'pre-restore': T('Before restore'), assets: 'Assets' };
+    const TAG = { rename: T('Rename'), manual: T('Manual'), 'pre-restore': T('Before restore'), assets: 'Assets', batch: T('Batch') };
     const rows = data.items.map((b) =>
       '<div class="bk" data-id="' + b.id + '"><div><span class="tag">' + TAG[b.kind] + '</span><b>' + esc(b.label) + '</b></div>' +
       ('<div class="acts"><button class="btn small" data-do="restore">' + T('Restore') + '</button><button class="btn small danger" data-do="delete">' + T('Delete') + '</button></div>') +
@@ -920,6 +921,152 @@
         }
       };
     });
+  }
+
+  // ------------------------------------------------------------ batch tools (randomise function names, remove comments)
+  async function openTools() {
+    if (!S.project) return;
+    // tool: 'randomize' | 'comments'; scope: 'all' | 'files'; fileSel: Set of fileIds
+    S.tools = S.tools || { tool: 'randomize', scope: 'all', fileSel: new Set(), opts: { includeFree: true, addRedirect: true, keepDoc: false } };
+    drawTools();
+  }
+
+  async function toolsInfo() {
+    const t = S.tools;
+    const fileIds = t.scope === 'files' ? Array.from(t.fileSel) : null;
+    try { return await call('batchInfo', { fileIds }); } catch (e) { return null; }
+  }
+
+  async function drawTools(info) {
+    const t = S.tools;
+    if (info === undefined) info = await toolsInfo();
+    const files = S.project.files.filter((f) => !f.header || true); // all source files
+    const isRnd = t.tool === 'randomize';
+    const scopeN = t.scope === 'files' ? t.fileSel.size : (info ? info.totalFiles : 0);
+    const head = ('<div class="modal-head"><div><h2>' + T('Batch tools') + '</h2><p>' + T('Apply a change across many files at once. A full backup is created first, and every change can be undone.') + '</p></div><button class="ghost icon x" data-x>') + I.x + '</button></div>';
+    // tool picker
+    let body = '<div class="tools-pick">' +
+      toolCard('randomize', T('Randomise function names'), T('Give every function a new random name. Call sites in all files, reflected string references and the _Implementation / Execute_ variants follow. Reflected functions get a core redirect so Blueprints keep working.'), isRnd) +
+      toolCard('comments', T('Remove comments'), T('Delete every comment from the source files. Strings and code stay untouched.'), !isRnd) +
+      '</div>';
+    // scope
+    body += '<div class="tools-scope"><div class="seg">' +
+      '<button class="seg-b' + (t.scope === 'all' ? ' on' : '') + '" data-scope="all">' + T('Whole project') + '</button>' +
+      '<button class="seg-b' + (t.scope === 'files' ? ' on' : '') + '" data-scope="files">' + T('Selected files') + '</button></div>';
+    if (t.scope === 'files') {
+      body += '<div class="tools-files">' +
+        ('<div class="tf-head"><button class="btn small" data-fileall="1">' + T('All') + ('</button><button class="btn small" data-fileall="0">' + T('None') + '</button><span class="sp"></span><span>') + plural(t.fileSel.size, T('file'), T('files')) + (' ' + T('selected')) + '</span></div><div class="tf-list scroll">');
+      for (const f of files) body += '<label class="tf-row"><input type="checkbox" data-file="' + f.id + '"' + (t.fileSel.has(f.id) ? ' checked' : '') + '><span>' + esc(f.rel) + '</span></label>';
+      body += '</div></div>';
+    }
+    body += '</div>';
+    // options + summary
+    if (isRnd) {
+      body += '<div class="tools-opts">' +
+        '<label class="ck"><input type="checkbox" data-opt="includeFree"' + (t.opts.includeFree ? ' checked' : '') + '>' + T('Include free functions (outside classes)') + '</label>' +
+        '<label class="ck"><input type="checkbox" data-opt="addRedirect"' + (t.opts.addRedirect ? ' checked' : '') + '>' + T('Add core redirects for reflected functions (Blueprints keep working)') + '</label></div>';
+      body += '<div class="callout">' + I.info + '<div>' + (info ? ('<b>' + plural(info.functions, T('function'), T('functions')) + (' ' + T('will be renamed')) + '</b> ' + T('in {0}.', t.scope === 'files' ? plural(scopeN, T('selected file'), T('selected files')) : T('the whole project'))) : T('Counting …')) + '</div></div>';
+    } else {
+      body += '<div class="tools-opts">' +
+        '<label class="ck"><input type="checkbox" data-opt="keepDoc"' + (t.opts.keepDoc ? ' checked' : '') + '>' + T('Keep documentation comments (/** */, ///)') + '</label></div>';
+      body += '<div class="callout">' + I.info + '<div>' + (info ? ('<b>' + plural(info.comments, T('comment'), T('comments')) + (' ' + T('will be removed')) + '</b> ' + T('from {0}.', plural(info.commentFiles, T('file'), T('files')))) : T('Counting …')) + '</div></div>';
+    }
+    const canRun = isRnd ? (info && info.functions > 0) : (info && info.comments > 0);
+    body += '<div class="callout warn">' + I.warn + '<div>' + T('This changes a lot at once. Review the preview before applying.') + '</div></div>';
+    const m = openModal(head + '<div class="modal-body">' + body + '</div>' +
+      ('<div class="modal-foot"><span class="sp"></span><button class="btn" data-x>' + T('Cancel') + '</button><button class="btn primary" id="tl-preview"' + (canRun ? '' : ' disabled') + '>' + T('Preview') + '</button></div>'), '');
+    m.querySelectorAll('[data-x]').forEach((x) => { x.onclick = closeModal; });
+    m.querySelectorAll('[data-tool]').forEach((b) => { b.onclick = () => { t.tool = b.dataset.tool; drawTools(info); }; });
+    m.querySelectorAll('[data-scope]').forEach((b) => { b.onclick = () => { t.scope = b.dataset.scope; drawTools(); }; });
+    m.querySelectorAll('[data-opt]').forEach((c) => { c.onchange = () => { t.opts[c.dataset.opt] = c.checked; drawTools(info); }; });
+    m.querySelectorAll('[data-file]').forEach((c) => { c.onchange = () => { if (c.checked) t.fileSel.add(+c.dataset.file); else t.fileSel.delete(+c.dataset.file); drawTools(); }; });
+    m.querySelectorAll('[data-fileall]').forEach((b) => { b.onclick = () => { if (b.dataset.fileall === '1') for (const f of files) t.fileSel.add(f.id); else t.fileSel.clear(); drawTools(); }; });
+    $('#tl-preview', m).onclick = toolsPreview;
+  }
+
+  function toolCard(id, title, desc, on) {
+    return '<button class="tool-card' + (on ? ' on' : '') + '" data-tool="' + id + '"><b>' + title + '</b><span>' + desc + '</span></button>';
+  }
+
+  async function toolsPreview() {
+    const t = S.tools; if (S.busy) return;
+    const fileIds = t.scope === 'files' ? Array.from(t.fileSel) : null;
+    const btn = $('#tl-preview'); if (btn) { btn.disabled = true; btn.textContent = T('Preparing …'); }
+    let pv;
+    try {
+      pv = t.tool === 'randomize'
+        ? await call('batchRandomize', { mode: 'preview', fileIds, includeFree: t.opts.includeFree, addRedirect: t.opts.addRedirect })
+        : await call('stripComments', { mode: 'preview', fileIds, keepDoc: t.opts.keepDoc });
+    } catch (e) { if (btn) { btn.disabled = false; btn.textContent = T('Preview'); } fail(e); return; }
+    drawToolsPreview(pv);
+  }
+
+  function drawToolsPreview(pv) {
+    const t = S.tools, isRnd = pv.kind === 'randomize';
+    const head = '<div class="modal-head"><div><h2>' + (isRnd ? T('Randomise function names') : T('Remove comments')) + '</h2><p>' +
+      (isRnd ? (plural(pv.mapping.length, T('function'), T('functions')) + (' ' + T('in')) + ' ' + plural(pv.fileCount, T('file'), T('files')) + (pv.redirectCount ? ', ' + plural(pv.redirectCount, T('core redirect'), T('core redirects')) : ''))
+        : (plural(pv.count, T('comment'), T('comments')) + (' ' + T('in')) + ' ' + plural(pv.fileCount, T('file'), T('files')))) +
+      (' ' + T('. Nothing has been changed yet.') + '</p></div><button class="ghost icon x" data-x>') + I.x + '</button></div>';
+    let body = '';
+    for (const p of (pv.problems || [])) body += '<div class="callout warn">' + I.warn + '<div><b>' + esc(p) + '</b></div></div>';
+    if (isRnd && pv.skipped && pv.skipped.length) body += '<div class="callout warn">' + I.warn + ('<div><b>' + plural(pv.skipped.length, T('function was skipped'), T('functions were skipped')) + '</b> ' + T('(no free random name was found).') + '</div></div>');
+    if (isRnd) {
+      body += '<div class="map-list scroll"><table class="map">';
+      for (const mm of pv.mapping) body += '<tr><td class="o">' + (mm.owner ? '<span class="own">' + esc(mm.owner) + '::</span>' : '') + esc(mm.oldName) + '</td><td class="ar">' + T('becomes') + '</td><td class="n"><code>' + esc(mm.newName) + '</code>' + (mm.reflected ? '<i class="pin likely" title="' + T('reflected – core redirect added') + '"></i>' : '') + '</td></tr>';
+      body += '</table></div>';
+    }
+    // before/after sample
+    let shown = 0;
+    for (const f of pv.files) {
+      if (shown > 60) { body += ('<div class="empty">' + T('Preview shows the first files. All selected changes will be applied.') + '</div>'); break; }
+      body += '<div class="dfile"><div class="dfile-head"><b>' + esc(baseName(f.rel)) + '</b><span class="path" style="color:var(--faint)">' + esc(dirName(f.rel)) + '</span><span class="n">' + plural(f.edits, T('change'), T('changes')) + '</span></div>';
+      for (const l of f.sample) {
+        shown++;
+        body += '<div class="dline del"><span>' + l.line + '</span><span class="sg">−</span><span class="c">' + esc(l.before) + '</span></div>' +
+          '<div class="dline add"><span>' + l.line + '</span><span class="sg">+</span><span class="c">' + esc(l.after) + '</span></div><div class="dsep"></div>';
+      }
+      body += '</div>';
+    }
+    const m = openModal(head + '<div class="modal-body">' + body + '</div>' +
+      ('<div class="modal-foot"><span class="sp">' + T('A backup of all') + ' ') + S.project.stats.files + (' ' + T('source files is created first.') + '</span><button class="btn" id="tl-back">' + T('Back') + '</button><button class="btn primary" id="tl-apply"') + ((pv.problems && pv.problems.length) ? ' disabled' : '') + ('>' + (isRnd ? T('Create backup and rename') : T('Create backup and remove')) + '</button></div>'), '');
+    m.querySelectorAll('[data-x]').forEach((x) => { x.onclick = closeModal; });
+    $('#tl-back', m).onclick = () => drawTools();
+    $('#tl-apply', m).onclick = () => toolsApply(pv.kind);
+    $('#tl-apply', m).focus();
+  }
+
+  async function toolsApply(kind) {
+    if (S.busy) return;
+    S.busy = true;
+    const btn = $('#tl-apply'); if (btn) { btn.disabled = true; btn.textContent = T('Working …'); }
+    const t = S.tools;
+    const fileIds = t.scope === 'files' ? Array.from(t.fileSel) : null;
+    try {
+      const r = kind === 'randomize'
+        ? await call('batchRandomize', { mode: 'apply', fileIds, includeFree: t.opts.includeFree, addRedirect: t.opts.addRedirect })
+        : await call('stripComments', { mode: 'apply', fileIds, keepDoc: t.opts.keepDoc });
+      S.busy = false;
+      S.project = r.summary; await loadLastBackup(); renderShell(); renderTree();
+      S.an = null; S.newName = ''; S.val = null;
+      const keep = S.file ? S.project.files.find((f) => f.rel === S.file.rel) : null;
+      if (keep) await openFile(keep.id, { reload: true, keepScroll: true });
+      else { S.file = null; renderCodeHead(); renderOutline(); $('#code-window').innerHTML = ''; $('#code-empty').hidden = false; const first = firstFile(S.project); if (first) await openFile(first.id); }
+      setAnalysis(null);
+      showToolsResult(r, kind);
+    } catch (e) { S.busy = false; closeModal(); fail(e); if (e.code === 'STALE') refresh(false); }
+  }
+
+  function showToolsResult(r, kind) {
+    const isRnd = kind === 'randomize';
+    const m = openModal(
+      ('<div class="modal-head"><div><h2>' + (isRnd ? T('Functions randomised') : T('Comments removed')) + '</h2><p>') +
+      (isRnd ? (plural(r.count, T('function'), T('functions')) + (' ' + T('renamed')) + ' in ' + plural(r.files, T('file'), T('files')) + (r.redirects ? ', ' + plural(r.redirects, T('core redirect'), T('core redirects')) : ''))
+        : (plural(r.count, T('comment'), T('comments')) + (' ' + T('removed')) + ' in ' + plural(r.files, T('file'), T('files')))) + '.</p></div>' +
+      ('<button class="ghost icon x" data-x>') + I.x + '</button></div>' +
+      '<div class="modal-body result"><div class="big">' + esc(r.label) + '</div><ul>' + (r.hints || []).map((h) => '<li>' + esc(h) + '</li>').join('') + '</ul></div>' +
+      ('<div class="modal-foot"><span class="sp">' + T('A backup of the previous state has been created.') + '</span>') + ('<button class="btn" id="tl-undo">' + T('Undo') + '</button><button class="btn primary" data-x>' + T('Done') + '</button></div>'), 'narrow');
+    m.querySelectorAll('[data-x]').forEach((b) => { b.onclick = closeModal; });
+    $('#tl-undo', m).onclick = () => restore(r.backupId);
   }
 
   // ------------------------------------------------------------ updating Blueprints through the engine

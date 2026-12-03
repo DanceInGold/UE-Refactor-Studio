@@ -104,6 +104,15 @@ Beispiel: Eigenschaften in eine andere Kategorie verschieben. Ein Klick auf `"He
 
 Enthält der neue Wert Leer- oder Sonderzeichen, bekommen Stellen ohne Anführungszeichen automatisch welche. Für Werte ist kein Core Redirect nötig: Kategorien und Anzeigenamen sind reine Editor-Anzeige.
 
+## Stapel-Werkzeuge
+
+Die Schaltfläche **Werkzeuge** in der Kopfzeile wendet eine Änderung auf einmal über viele Dateien an. Zuerst wird der ganze Quellordner gesichert, und das Ergebnis lässt sich wie jede Umbenennung rückgängig machen.
+
+- **Funktionsnamen zufällig ersetzen** gibt jeder Funktion im Projekt einen neuen Zufallsnamen. Es baut auf derselben Analyse auf wie eine einzelne Umbenennung und hält das Projekt damit konsistent: die Deklaration, jede Definition, jeder Aufruf über alle Dateien, die Varianten `_Implementation` / `_Validate` / `Execute_`, qualifizierte Aufrufe (`Super::`, `MyClass::`) und Name-als-Text-Referenzen der Reflection ziehen gemeinsam mit. Jeder neue Name ist eindeutig und besteht die C++- und Unreal-Namensregeln. Für reflektierte Funktionen (`UFUNCTION`) wird eine Zeile `+FunctionRedirects=…` in `DefaultEngine.ini` ergänzt, damit vorhandene Blueprints weiterhin die richtige Funktion aufrufen; danach kann die Schaltfläche **Blueprints** die neuen Namen dauerhaft in die Assets schreiben. Input-Action-Texte wie `BindAxis("MoveForward", …)` und Anzeigetexte bleiben unangetastet – nur die C++-Funktion und ihre Referenzen ändern sich. Konstruktoren, Destruktoren, Operatoren und Funktionen, die eine Engine-Funktion überschreiben, werden ausgelassen.
+- **Kommentare entfernen** löscht jeden Kommentar aus den Quelldateien. Texte und Code werden nie angefasst, ein Zeilenkommentar nimmt seine eigene Leerzeile mit, und *Dokumentationskommentare behalten* lässt `/** … */` und `///` stehen.
+
+Beide Werkzeuge arbeiten auf dem ganzen Projekt oder auf einer Auswahl von Dateien, zeigen eine vollständige Vorher/Nachher-Vorschau und melden genau, was sie geändert haben.
+
 ## Blueprints
 
 Die App beantwortet zwei Fragen getrennt:

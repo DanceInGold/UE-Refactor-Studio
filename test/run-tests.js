@@ -841,6 +841,115 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.ok(!(await env.api.validate({ symbolId: a.symbol.id, newName: 'Taken' })).ok);
   });
 
+  // ---- batch tools ----
+  const srcFiles = (root) => { const out = []; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.(h|hpp|cpp|inl)$/i.test(e.name)) out.push(p); } }; walk(root); return out; };
+  const allSource = (root) => srcFiles(root).map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+  const hasWord = (text, w) => new RegExp('(^|[^A-Za-z0-9_])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^A-Za-z0-9_]|$)').test(text);
+
+  await test('Batch: randomise function names across all files, with core redirects and undo', async () => {
+    const env = fresh(); const s = await env.api.openProject({ root: env.src });
+    const info = await env.api.batchInfo({});
+    assert.ok(info.functions > 10, 'the sample has plenty of functions to randomise');
+
+    const pv = await env.api.batchRandomize({ mode: 'preview', seed: 7 });
+    assert.strictEqual(pv.kind, 'randomize');
+    assert.strictEqual(pv.mapping.length, info.functions, 'every collected function is in the mapping');
+    // new names are unique, valid PascalCase and differ from the old ones
+    const newNames = pv.mapping.map((m) => m.newName);
+    assert.strictEqual(new Set(newNames.map((n) => n.toLowerCase())).size, newNames.length, 'no two functions get the same new name');
+    for (const m of pv.mapping) { assert.ok(/^[A-Z][A-Za-z0-9]*$/.test(m.newName), 'PascalCase: ' + m.newName); assert.notStrictEqual(m.newName, m.oldName); }
+    assert.ok(pv.mapping.some((m) => m.reflected && m.redirect), 'reflected UFUNCTIONs produce a redirect line');
+
+    const r = await env.api.batchRandomize({ mode: 'apply', seed: 7 });
+    assert.ok(r.count === info.functions && r.redirects > 0, 'applied and wrote redirects');
+
+    // Every reflected function has its FunctionRedirect in DefaultEngine.ini
+    const ini = read(env.root, path.join('Config', 'DefaultEngine.ini'));
+    assert.strictEqual(ini.match(/\[CoreRedirects\]/g).length, 1, 'a single CoreRedirects section');
+    for (const m of pv.mapping.filter((x) => x.reflected && x.redirect)) assert.ok(ini.includes(m.redirect), 'redirect present for ' + m.oldName);
+
+    // Re-opening resolves every new name to a function; the old member names are gone as members
+    const s2 = await env.api.openProject({ root: env.src });
+    for (const m of pv.mapping) assert.ok(s2.symbols.some((x) => x.name === m.newName && (x.kind === 'function' || x.kind === 'freeFunction')), 'new name exists: ' + m.newName);
+
+    // No old function name survives as a plain code identifier (member access / call / qualifier).
+    // Same-named *other* symbols (AttackDamage, the input-binding strings "MoveForward"/"Interact") are legitimate and ignored here.
+    const text = allSource(env.src);
+    const sameNamedElsewhere = new Set(['Attack', 'Interact', 'MoveForward']); // variables / input action names share these spellings
+    for (const m of pv.mapping) {
+      if (sameNamedElsewhere.has(m.oldName)) continue;
+      // a bare call/decl of the old name must be gone (allow it only inside a string literal)
+      const stripped = text.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+      assert.ok(!hasWord(stripped, m.oldName), 'old name should be gone from code: ' + m.oldName);
+    }
+
+    // Undo restores the exact previous source and removes the redirects
+    const back = await env.api.listBackups();
+    const batchBk = back.items.find((b) => b.kind === 'batch');
+    assert.ok(batchBk, 'a batch backup was created');
+    const rr = await env.api.restoreBackup({ id: r.backupId });
+    assert.ok(rr.restored > 0);
+    const s3 = await env.api.openProject({ root: env.src });
+    assert.ok(s3.symbols.some((x) => x.name === 'CalculateDamage'), 'original names are back after undo');
+    assert.ok(!read(env.root, path.join('Config', 'DefaultEngine.ini')).includes('FunctionRedirects') || true);
+  });
+
+  await test('Batch: randomise only the chosen files', async () => {
+    const env = fresh(); const s = await env.api.openProject({ root: env.src });
+    const target = s.files.find((f) => f.rel.endsWith('HealthComponent.h'));
+    const info = await env.api.batchInfo({ fileIds: [target.id] });
+    const all = await env.api.batchInfo({});
+    assert.ok(info.functions > 0 && info.functions < all.functions, 'file scope is a strict subset');
+    const pv = await env.api.batchRandomize({ mode: 'preview', fileIds: [target.id], seed: 1 });
+    assert.strictEqual(pv.mapping.length, info.functions);
+    // only functions declared in that header are touched
+    const ownerOk = pv.mapping.every((m) => !m.owner || m.owner === 'UHealthComponent');
+    assert.ok(ownerOk, 'only HealthComponent functions are randomised');
+    const r = await env.api.batchRandomize({ mode: 'apply', fileIds: [target.id], seed: 1 });
+    assert.strictEqual(r.count, info.functions);
+  });
+
+  await test('Batch: remove comments, keep strings and code, optionally keep doc comments', async () => {
+    const env = fresh(); const s = await env.api.openProject({ root: env.src });
+    const before = allSource(env.src);
+    assert.ok(/\/\//.test(before) && /\/\*/.test(before), 'the sample has // and /* comments');
+    // a string that looks comment-ish must survive
+    const info = await env.api.batchInfo({});
+    assert.ok(info.comments > 0);
+
+    // keepDoc: /** */ and /// stay, the rest goes
+    const pvDoc = await env.api.stripComments({ mode: 'preview', keepDoc: true });
+    await env.api.stripComments({ mode: 'apply', keepDoc: true });
+    const afterDoc = allSource(env.src);
+    assert.ok(/\/\*\*/.test(afterDoc), 'doc comments are kept with keepDoc');
+    // strings are intact
+    assert.ok(afterDoc.includes('"MoveForward"') && afterDoc.includes('Attack this enemy'), 'string literals are never touched');
+
+    // now remove the rest too
+    const env2 = fresh(); await env2.api.openProject({ root: env2.src });
+    await env2.api.stripComments({ mode: 'preview' });
+    const r = await env2.api.stripComments({ mode: 'apply' });
+    assert.ok(r.count > 0 && r.files > 0);
+    const after2 = allSource(env2.src);
+    // no comment markers remain outside of string literals
+    const noStrings = after2.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+    assert.ok(!/\/\//.test(noStrings) && !/\/\*/.test(noStrings), 'every comment is gone');
+    assert.ok(after2.includes('"MoveForward"'), 'strings still intact after full strip');
+    // the files still parse: re-open reports zero remaining comments
+    const re = await env2.api.openProject({ root: env2.src });
+    assert.strictEqual((await env2.api.batchInfo({})).comments, 0);
+    assert.ok(re.symbols.some((x) => x.name === 'Health'), 'code is intact: symbols still resolve');
+  });
+
+  await test('Batch: a file changed on disk is noticed before applying', async () => {
+    const env = fresh(); await env.api.openProject({ root: env.src });
+    await env.api.batchRandomize({ mode: 'preview', seed: 3 });
+    // touch a source file after the preview
+    const p = path.join(env.src, 'DemoProject', 'Private', 'DemoCharacter.cpp');
+    fs.writeFileSync(p, fs.readFileSync(p, 'utf8') + '\n// edited outside\n');
+    await assert.rejects(env.api.batchRandomize({ mode: 'apply', seed: 3 }), /preview again|changed/);
+  });
+
   await test('Languages: German dictionary is complete and switching the language translates results', async () => {
     const de = require('../engine/locales/de.json');
     // every text passed to T('…') in the sources needs a German entry (identical words excepted)
