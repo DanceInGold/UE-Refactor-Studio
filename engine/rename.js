@@ -111,6 +111,12 @@ function previewPlan(P, plan) {
   };
 }
 
+// A plain "+XRedirects=(OldName="…",NewName="…")" line; anything with further fields (ValueChanges, …) is left alone.
+function parseRedirect(line) {
+  const m = /^\s*\+(\w+Redirects)\s*=\s*\(\s*OldName\s*=\s*"([^"]*)"\s*,\s*NewName\s*=\s*"([^"]*)"\s*\)\s*$/i.exec(line);
+  return m ? { type: m[1].toLowerCase(), from: m[2], to: m[3] } : null;
+}
+
 function addRedirectLine(iniPath, line) {
   let text = '', enc = 'utf8', existed = false;
   if (fs.existsSync(iniPath)) { const d = decode(fs.readFileSync(iniPath)); text = d.text; enc = d.enc; existed = true; }
@@ -118,6 +124,18 @@ function addRedirectLine(iniPath, line) {
   const eol = /\r\n/.test(text) ? '\r\n' : '\n';
   const lines = text.length ? text.split(/\r?\n/) : [];
   const head = lines.findIndex((l) => /^\s*\[CoreRedirects\]\s*$/i.test(l));
+  // Redirects are not reliably followed in a chain. If A was renamed to B earlier and B now becomes C,
+  // an asset that still says A can end up at B, which no longer exists. So the older redirect is
+  // pointed straight at the new name (A→C), and one that would lead back to itself (A→B, then B→A) is dropped.
+  const now = parseRedirect(line);
+  if (now && head >= 0) {
+    for (let i = head + 1; i < lines.length && !/^\s*\[/.test(lines[i]); i++) {
+      const old = parseRedirect(lines[i]);
+      if (!old || old.type !== now.type || old.to.toLowerCase() !== now.from.toLowerCase()) continue;
+      if (old.from.toLowerCase() === now.to.toLowerCase()) { lines.splice(i, 1); i--; continue; }
+      lines[i] = lines[i].replace(/(NewName\s*=\s*")[^"]*(")/i, (m, a, b) => a + now.to + b);
+    }
+  }
   if (head < 0) {
     while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
     if (lines.length) lines.push('');

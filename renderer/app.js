@@ -1006,10 +1006,22 @@
     const head = '<div class="modal-head"><div><h2>' + (isRnd ? T('Randomise function names') : T('Remove comments')) + '</h2><p>' +
       (isRnd ? (plural(pv.mapping.length, T('function'), T('functions')) + (' ' + T('in')) + ' ' + plural(pv.fileCount, T('file'), T('files')) + (pv.redirectCount ? ', ' + plural(pv.redirectCount, T('core redirect'), T('core redirects')) : ''))
         : (plural(pv.count, T('comment'), T('comments')) + (' ' + T('in')) + ' ' + plural(pv.fileCount, T('file'), T('files')))) +
-      (' ' + T('. Nothing has been changed yet.') + '</p></div><button class="ghost icon x" data-x>') + I.x + '</button></div>';
+      (T('. Nothing has been changed yet.') + '</p></div><button class="ghost icon x" data-x>') + I.x + '</button></div>';
     let body = '';
     for (const p of (pv.problems || [])) body += '<div class="callout warn">' + I.warn + '<div><b>' + esc(p) + '</b></div></div>';
-    if (isRnd && pv.skipped && pv.skipped.length) body += '<div class="callout warn">' + I.warn + ('<div><b>' + plural(pv.skipped.length, T('function was skipped'), T('functions were skipped')) + '</b> ' + T('(no free random name was found).') + '</div></div>');
+    if (isRnd && pv.skipped && pv.skipped.length) {
+      // functions that keep their name, grouped by the reason
+      const groups = new Map();
+      for (const sk of pv.skipped) { if (!groups.has(sk.reason)) groups.set(sk.reason, []); groups.get(sk.reason).push((sk.owner ? sk.owner + '::' : '') + sk.name); }
+      for (const [reason, names] of groups) {
+        const shown = names.slice(0, 14).map((n) => '<code>' + esc(n) + '</code>').join(', ') + (names.length > 14 ? ' … +' + (names.length - 14) : '');
+        body += '<div class="callout">' + I.info + ('<div><b>' + plural(names.length, T('function keeps its name'), T('functions keep their names')) + '.</b> ' + esc(reason) + '<div class="keep-list">' + shown + '</div></div></div>');
+      }
+    }
+    if (isRnd && pv.uncertain && pv.uncertain.length) {
+      const rows = pv.uncertain.slice(0, 20).map((u) => '<div class="unc-row"><span class="path">' + esc(baseName(u.rel)) + ':' + u.line + '</span><code>' + esc((u.text || '').trim()) + '</code></div>').join('');
+      body += '<div class="callout warn">' + I.warn + ('<div><b>' + plural(pv.uncertain.length, T('uncertain place keeps the old name'), T('uncertain places keep the old name')) + '.</b> ' + T('It could not be decided whether they mean one of the renamed functions. If the compiler reports an error there afterwards, rename that place by hand to the new name from the list below.') + rows + (pv.uncertain.length > 20 ? '<div class="unc-row">… +' + (pv.uncertain.length - 20) + '</div>' : '') + '</div></div>');
+    }
     if (isRnd) {
       body += '<div class="map-list scroll"><table class="map">';
       for (const mm of pv.mapping) body += '<tr><td class="o">' + (mm.owner ? '<span class="own">' + esc(mm.owner) + '::</span>' : '') + esc(mm.oldName) + '</td><td class="ar">' + T('becomes') + '</td><td class="n"><code>' + esc(mm.newName) + '</code>' + (mm.reflected ? '<i class="pin likely" title="' + T('reflected – core redirect added') + '"></i>' : '') + '</td></tr>';

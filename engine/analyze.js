@@ -27,12 +27,18 @@ const MEMBER_MACROS = new Set(['GET_MEMBER_NAME_CHECKED', 'GET_MEMBER_NAME_STRIN
   'RESET_REPLIFETIME', 'RESET_REPLIFETIME_CONDITION', 'MARK_PROPERTY_DIRTY_FROM_NAME', 'DOREPLIFETIME_ACTIVE_OVERRIDE_FAST']);
 const SPEC_REF_KEYS = new Set(['replicatedusing', 'blueprintgetter', 'blueprintsetter', 'editcondition', 'getoptions', 'titleproperty']);
 const BY_NAME_APIS = new Set(['BindUFunction', 'FindFunction', 'FindFunctionByName', 'FindFunctionChecked', 'FindPropertyByName',
-  'FindFProperty', 'FindField', 'CallFunctionByNameWithArguments', 'CreateUFunction', 'GetFunctionByName', 'FindUField']);
+  'FindFProperty', 'FindField', 'CallFunctionByNameWithArguments', 'CreateUFunction', 'GetFunctionByName', 'FindUField',
+  'AddUFunction', 'K2_SetTimer', 'K2_ClearTimer', 'K2_PauseTimer', 'K2_UnPauseTimer', 'K2_IsTimerActive', 'K2_IsTimerPaused',
+  'K2_TimerExists', 'K2_GetTimerElapsedTime', 'K2_GetTimerRemainingTime']);
+// Input bindings that also accept the function as a name: (…, Object, FName FunctionName)
+const INPUT_BIND_APIS = new Set(['BindAction', 'BindAxis', 'BindAxisKey', 'BindKey', 'BindTouch', 'BindGesture', 'BindVectorAxis',
+  'BindActionValue', 'BindActionValueLambda', 'BindDebugKey']);
 const COMMON_ENGINE = new Set(['BeginPlay', 'EndPlay', 'Tick', 'TickComponent', 'GetWorld', 'GetOwner', 'GetName', 'Destroy',
   'SetVisibility', 'GetActorLocation', 'SetActorLocation', 'IsValid', 'Num', 'Add', 'Remove', 'Get', 'Set', 'Reset', 'Init',
   'Name', 'Owner', 'Tags', 'Role', 'Location', 'Rotation', 'Scale', 'X', 'Y', 'Z', 'Value', 'Key', 'Empty', 'Contains', 'Find',
   'Broadcast', 'Execute', 'Activate', 'Deactivate', 'Update', 'Start', 'Stop', 'Clear', 'Size', 'Length', 'Data', 'Type', 'Id', 'ID']);
 
+const { engineVirtualOwner } = require('./enginevirtuals');
 const RANK = { certain: 3, likely: 2, possible: 1, excluded: 0 };
 const R = (level, reason, role) => ({ level, reason, role });
 
@@ -343,6 +349,22 @@ function baseFunctionName(P, owner, name) {
   return name;
 }
 
+// Does the class call the inherited version of its own function – Super::Name() or EngineBase::Name()?
+// In the topmost project class that declares the name, that version can only come from outside.
+function callsBaseVersion(decls, root, name, engineBases) {
+  const outside = new Set(engineBases);
+  for (const d of decls) {
+    if (d.owner !== root || d.kind !== 'function' || d.bodyOpen < 0 || !d.file || !d.file.V) continue;
+    const V = d.file.V;
+    for (let j = d.bodyOpen + 1; j + 2 < d.bodyClose; j++) {
+      if (!V.isP(j + 1, '::') || !V.isId(j + 2, name) || !V.isId(j)) continue;
+      const q = V.tx(j);
+      if (q === 'Super' || outside.has(q)) return true;
+    }
+  }
+  return false;
+}
+
 function memberSymbol(P, owner, rawName) {
   const name = baseFunctionName(P, owner, rawName);
   const root = P.rootDeclarer(owner, name) || owner;
@@ -366,6 +388,13 @@ function memberSymbol(P, owner, rawName) {
     sym.isVirtual = decls.some((d) => d.flags && (d.flags.virtual || d.flags.override));
     // "override" in the topmost project class means the real declaration lives outside (engine)
     sym.engineOverride = decls.some((d) => d.owner === root && d.flags && d.flags.override) && P.classes.has(root);
+    // C++ does not require the keyword: `virtual void BeginPlay();` overrides the engine just the same.
+    // Two more signs that the function comes from outside: the class itself calls Super::Name(),
+    // or the name is a known virtual function of one of its engine base classes.
+    if (!sym.engineOverride && P.classes.has(root) && !(rootDecl.flags && rootDecl.flags.static)) {
+      const bases = P.engineBases(root);
+      if (bases.length && (callsBaseVersion(decls, root, name, bases) || engineVirtualOwner(bases, name))) sym.engineOverride = true;
+    }
   }
   return sym;
 }
@@ -740,20 +769,21 @@ function lineInfo(file, start) {
   return { line: line + 1, col: start - ls, lineText: tok.text.slice(ls, le) };
 }
 
-function stringContext(file, i) { // the call the string token is an argument of (for reflection-by-name APIs)
+function stringContext(file, i, out) { // the call the string token is an argument of (for reflection-by-name APIs)
   const V = file.V; let k = V.pos[i];
   if (k < 0) return null;
   for (let step = 0; step < 4; step++) {
-    let j = k - 1, depth = 0;
+    let j = k - 1, depth = 0, commas = 0;
     for (; j >= 0 && k - j < 60; j--) {
       if (V.isP(j, ')') || V.isP(j, ']')) depth++;
       else if (V.isP(j, '(') || V.isP(j, '[')) { if (depth === 0) break; depth--; }
       else if (V.isP(j, ';') || V.isP(j, '{') || V.isP(j, '}')) return null;
+      else if (depth === 0 && V.isP(j, ',')) commas++;
     }
     if (j < 0 || !V.isP(j, '(')) return null;
     let c = j - 1;
     if (V.isP(c, '>')) { const m = V.matchAngleBack(c); c = m > 0 ? m - 1 : -1; }
-    if (V.isId(c)) { const w = V.tx(c); if (!['TEXT', 'FName', 'FString', 'NAME_None', 'TEXTVIEW', 'INVTEXT', 'UTF8TEXT', 'FText', 'FStringView'].includes(w)) return w; }
+    if (V.isId(c)) { const w = V.tx(c); if (!['TEXT', 'FName', 'FString', 'NAME_None', 'TEXTVIEW', 'INVTEXT', 'UTF8TEXT', 'FText', 'FStringView'].includes(w)) { if (out) out.arg = commas; return w; } }
     k = j;
   }
   return null;
@@ -805,8 +835,13 @@ function analyze(P, sym, opts) {
             if (['category', 'displayname', 'tooltip', 'keywords', 'shorttooltip', 'compacttitle'].includes(um.key)) return; // display-only texts
             r = R('likely', (T('Text in') + ' ') + um.name + (um.key ? ' (' + um.key + ')' : ''), T('Specifier')); r.checked = true;
           } else if (exact) {
-            const api = stringContext(file, i);
-            if (api && BY_NAME_APIS.has(api)) { r = R('likely', (T('Name as text in') + ' ') + api + T('(…) – accessed via reflection'), T('Text')); r.checked = reflected; }
+            const ctx = {};
+            const api = stringContext(file, i, ctx);
+            // BindAction(Action, ETriggerEvent::…, this, TEXT("Function")): after the object comes a function name.
+            // The first argument of the classic BindAction("Jump", …) / BindAxis("MoveForward", …) is the name of
+            // the input mapping instead and has nothing to do with the function.
+            const byName = api && (BY_NAME_APIS.has(api) || (INPUT_BIND_APIS.has(api) && ctx.arg >= 2));
+            if (byName) { r = R('likely', (T('Name as text in') + ' ') + api + T('(…) – accessed via reflection'), T('Text')); r.checked = reflected; }
             else if (reflected) r = R('possible', T('Text with exactly this name (e.g. FName lookup, input binding)'), T('Text'));
             else return;
           } else return;

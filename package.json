@@ -1,7 +1,7 @@
 {
   "name": "ue-refactor-studio",
   "productName": "UE Refactor Studio",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Rename symbols, files and specifier values across Unreal Engine C++ projects: usage preview, Blueprint detection, core redirects and backups.",
   "main": "main.js",
   "author": "UE Refactor Studio",

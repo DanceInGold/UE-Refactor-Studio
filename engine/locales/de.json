@@ -715,9 +715,6 @@
  "in": "in",
  "core redirect": "Core-Redirect",
  "core redirects": "Core-Redirects",
- "function was skipped": "Funktion wurde übersprungen",
- "functions were skipped": "Funktionen wurden übersprungen",
- "(no free random name was found).": "(es wurde kein freier Zufallsname gefunden).",
  "reflected – core redirect added": "reflektiert – Core-Redirect hinzugefügt",
  "Preview shows the first files. All selected changes will be applied.": "Die Vorschau zeigt die ersten Dateien. Alle ausgewählten Änderungen werden angewendet.",
  "Back": "Zurück",
@@ -726,5 +723,13 @@
  "Functions randomised": "Funktionen zufällig umbenannt",
  "Comments removed": "Kommentare entfernt",
  "Batch tools: randomise function names, remove comments": "Stapel-Werkzeuge: Funktionsnamen zufällig ersetzen, Kommentare entfernen",
- "Tools": "Werkzeuge"
+ "Tools": "Werkzeuge",
+ "They override engine functions. With a new name the engine would no longer call them.": "Sie überschreiben Engine-Funktionen. Mit einem neuen Namen würde die Engine sie nicht mehr aufrufen.",
+ "Animation notifies call these functions by their name.": "Animation-Notifies rufen diese Funktionen über ihren Namen auf.",
+ "Console commands: the name is what is typed into the console.": "Konsolenbefehle: Der Name ist das, was in die Konsole getippt wird.",
+ "function keeps its name": "Funktion behält ihren Namen",
+ "functions keep their names": "Funktionen behalten ihren Namen",
+ "uncertain place keeps the old name": "unsichere Stelle behält den alten Namen",
+ "uncertain places keep the old name": "unsichere Stellen behalten den alten Namen",
+ "It could not be decided whether they mean one of the renamed functions. If the compiler reports an error there afterwards, rename that place by hand to the new name from the list below.": "Es ließ sich nicht entscheiden, ob sie eine der umbenannten Funktionen meinen. Meldet der Compiler dort anschließend einen Fehler, die Stelle von Hand auf den neuen Namen aus der Liste unten ändern."
 }
