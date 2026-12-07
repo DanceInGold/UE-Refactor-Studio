@@ -592,7 +592,7 @@ function createApi(env) {
     // How many functions and comments a batch run would touch, for the scope picker.
     async batchInfo({ fileIds }) {
       const P = need();
-      const fns = Batch.collectFunctions(P, { fileIds: fileIds || null });
+      const fns = Batch.collectFunctions(P, { fileIds: fileIds || null }).syms;
       let comments = 0, commentFiles = 0;
       const set = fileIds ? new Set(fileIds) : null;
       for (const f of P.files) {

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.1
+
+- Fixed: functions that override the engine without the keyword `override` (`virtual void BeginPlay();`, `SetupPlayerInputComponent`, `SetupInputComponent`, `OnPossess`, `NativeConstruct`, …) were treated as the project's own. Randomising renamed them together with their `Super::` call, which no longer compiled – and where there was no `Super::` call the engine silently stopped calling them, so input was never bound. They are now recognised by a `Super::Name()` call and by a list of the virtual functions of common engine classes, and keep their name. A single rename refuses them as well.
+- Fixed: a function bound to input by its name – `BindAction(Action, ETriggerEvent::Started, this, TEXT("Jump"))` – kept the old name in the text. It follows now; the name of an input mapping (`BindAction("Jump", …)`, `BindAxis("MoveForward", …)`) is still left alone. Timers set by function name and `AddUFunction` follow too.
+- Fixed: renaming something a second time left a chain of core redirects (A→B, B→C). Such chains are not reliably followed when assets load, so Blueprints saved with the first name could lose the function. The older redirect now points straight at the newest name.
+- Randomise function names: `AnimNotify_…` functions and console commands (`UFUNCTION(Exec)`) keep their name. The preview lists every function that keeps its name with the reason, and every place that could not be decided for certain.
+- Fixed: the preview of the batch tools showed no lines for the first file.
+
 ## 1.4.0
 
 - Batch tools, reachable through the new **Tools** button in the header bar. Both run across the whole project or a chosen set of files, show a full before/after preview and are backed up and undoable like any rename.

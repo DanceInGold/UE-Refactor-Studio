@@ -19,22 +19,32 @@ const { writeText, readText } = require('./textio');
 
 // ---------------------------------------------------------------- collect functions
 
-// Every function symbol that can actually be renamed here. One entry per symbol
-// (a function family that spans several files still counts once). Constructors,
-// destructors, operators, engine overrides and otherwise blocked functions are
-// left out – renaming them would either break compilation or do nothing.
+// Every function symbol that can be renamed here, plus the ones that are deliberately left
+// alone and why. One entry per symbol (a function family that spans several files still
+// counts once). Constructors, destructors and operators are not functions with a free name.
+// Left alone are functions whose name is fixed from outside:
+//   - overrides of engine functions (BeginPlay, SetupPlayerInputComponent, NativeConstruct, …),
+//     with or without the keyword "override" – renamed, the engine would no longer call them
+//   - AnimNotify_… functions, which animation notifies call by their name
+//   - console commands (UFUNCTION(Exec)), whose name is what gets typed into the console
 function collectFunctions(P, opts) {
   opts = opts || {};
   const fileFilter = opts.fileIds ? new Set(opts.fileIds) : null;
   const includeFree = opts.includeFree !== false; // free functions on by default
   const seen = new Map(); // symbol id -> symbol
+  const skipped = [];
   const consider = (sym, declFile) => {
     if (!sym || seen.has(sym.id)) return;
     if (sym.kind !== 'function' && sym.kind !== 'freeFunction') return;
     if (sym.kind === 'freeFunction' && !includeFree) return;
-    if (renameBlock(P, sym)) return; // engine override, no declaration, …
     // Keep it only when its declaration lives in the chosen files.
     if (fileFilter && !(declFile && fileFilter.has(declFile.id))) return;
+    seen.set(sym.id, null);
+    const skip = (reason, group) => skipped.push({ name: sym.name, owner: sym.owner || null, reason, group });
+    if (sym.kind === 'function' && sym.engineOverride) return skip(T('They override engine functions. With a new name the engine would no longer call them.'), 'engine');
+    if (renameBlock(P, sym)) return skip(renameBlock(P, sym), 'blocked');
+    if (/^AnimNotify_/.test(sym.name)) return skip(T('Animation notifies call these functions by their name.'), 'notify');
+    if (sym.macro && sym.macro.specs && sym.macro.specs.has('exec')) return skip(T('Console commands: the name is what is typed into the console.'), 'exec');
     seen.set(sym.id, sym);
   };
   for (const f of P.files) {
@@ -47,7 +57,7 @@ function collectFunctions(P, opts) {
       consider(sym, f);
     }
   }
-  return Array.from(seen.values());
+  return { syms: Array.from(seen.values()).filter(Boolean), skipped };
 }
 
 // ---------------------------------------------------------------- random names
@@ -136,17 +146,23 @@ function mergePlans(plans) {
 // human-readable mapping (old -> new) for the UI.
 function buildRandomPlan(P, opts) {
   opts = opts || {};
-  const syms = collectFunctions(P, opts);
+  const found = collectFunctions(P, opts);
+  const syms = found.syms;
   const rng = makeRng(opts.seed);
   const taken = new Set(); // lower-cased new names handed out so far
   // also reserve every existing function/type name so a new name never collides
   const mapping = [];
   const plans = [];
-  const skipped = [];
+  const skipped = found.skipped.slice();
+  const uncertain = []; // places that might mean one of the functions but cannot be told for sure – they keep the old name
   for (const sym of syms) {
     const occs = A.analyze(P, sym);
     const newName = randomNameFor(P, sym, rng, taken, occs);
-    if (!newName) { skipped.push({ name: sym.name, owner: sym.owner || null, reason: T('No free random name was found.') }); continue; }
+    if (!newName) { skipped.push({ name: sym.name, owner: sym.owner || null, reason: T('No free random name was found.'), group: 'noname' }); continue; }
+    for (const o of occs) {
+      if (o.checked || o.level !== 'possible' || o.category !== 'code') continue;
+      uncertain.push({ name: sym.name, newName, rel: o.rel || (P.fileById(o.fileId) || {}).rel, line: o.line, text: o.lineText || '', category: o.category, why: o.reason || '' });
+    }
     taken.add(newName.toLowerCase());
     const redirect = opts.addRedirect ? BP.redirectFor(P, sym, newName) : null;
     const plan = buildPlan(P, sym, newName, occs, null, redirect, { selected: null, renameFiles: false, addRedirect: !!opts.addRedirect });
@@ -154,7 +170,7 @@ function buildRandomPlan(P, opts) {
     mapping.push({ id: sym.id, oldName: sym.name, newName, owner: sym.owner || null, reflected: !!sym.macro, redirect: redirect ? redirect.line : null });
   }
   const merged = mergePlans(plans);
-  return { kind: 'randomize', merged, mapping, skipped, total: syms.length };
+  return { kind: 'randomize', merged, mapping, skipped, uncertain, total: syms.length };
 }
 
 // ---------------------------------------------------------------- strip comments
@@ -233,7 +249,7 @@ function preview(P, plan, limit) {
     const file = P.fileById(fileId); if (!file) continue;
     const text = file.tok.text;
     const after = applyEdits(text, edits);
-    files.push({ rel: file.rel, edits: edits.length, sample: sampleLines(text, after, edits, () => shown < limit && shown++) });
+    files.push({ rel: file.rel, edits: edits.length, sample: sampleLines(text, after, edits, () => { if (shown >= limit) return false; shown++; return true; }) });
   }
   files.sort((a, b) => (a.rel < b.rel ? -1 : 1));
   const out = { kind: plan.kind, fileCount: files.length, files };
@@ -242,6 +258,7 @@ function preview(P, plan, limit) {
     out.total = plan.total;
     out.mapping = plan.mapping;
     out.skipped = plan.skipped;
+    out.uncertain = plan.uncertain;
     out.problems = plan.merged.problems;
     out.redirectCount = Array.from(plan.merged.redirectLines.values()).reduce((n, a) => n + a.length, 0);
   } else {

@@ -941,6 +941,78 @@ const inFile = (list, name) => list.filter((o) => o.rel.endsWith(name));
     assert.ok(re.symbols.some((x) => x.name === 'Health'), 'code is intact: symbols still resolve');
   });
 
+  await test('Batch: input classes – engine functions without "override" keep their name, bindings by name follow', async () => {
+    const env = fresh();
+    fs.writeFileSync(path.join(env.src, 'DemoProject/Public/InputPawn.h'), [
+      '#pragma once', '#include "CoreMinimal.h"', '#include "GameFramework/Character.h"', '#include "InputPawn.generated.h"', '',
+      'UCLASS()', 'class DEMOPROJECT_API AInputPawn : public ACharacter', '{', '\tGENERATED_BODY()', 'public:',
+      '\tvirtual void BeginPlay();',                                              // engine override, no keyword, calls Super
+      '\tvirtual void SetupPlayerInputComponent(class UInputComponent* In);',     // engine override, no keyword, no Super call
+      '\tvoid Landed(const FHitResult& Hit);',                                    // not even "virtual"
+      '\tvirtual void PossessedBy(AController* C) override;',
+      '\tUFUNCTION(BlueprintCallable, Category = "Input")', '\tvirtual void DoMove(float Right, float Forward);',
+      '\tUFUNCTION(BlueprintCallable, Category = "Input")', '\tvoid DoJumpStart();',
+      '\tUFUNCTION(BlueprintImplementableEvent, Category = "Input")', '\tvoid OnInteractInput();',
+      '\tvoid Move(const struct FInputActionValue& Value);',
+      '\tUFUNCTION(Exec)', '\tvoid GiveAll();',
+      '\tUFUNCTION()', '\tvoid AnimNotify_Step();',
+      '\tclass UInputAction* MoveAction;', '};', ''].join('\n'));
+    fs.writeFileSync(path.join(env.src, 'DemoProject/Private/InputPawn.cpp'), [
+      '#include "InputPawn.h"', '',
+      'void AInputPawn::BeginPlay()', '{', '\tSuper::BeginPlay();', '\tDoJumpStart();', '}',
+      'void AInputPawn::SetupPlayerInputComponent(UInputComponent* In)', '{',
+      '\tauto* EIC = CastChecked<UEnhancedInputComponent>(In);',
+      '\tEIC->BindAction(MoveAction, ETriggerEvent::Triggered, this, &AInputPawn::Move);',
+      '\tEIC->BindAction(MoveAction, ETriggerEvent::Started, this, TEXT("DoJumpStart"));',   // function by name
+      '\tIn->BindAction("DoJumpStart", IE_Pressed, this, &AInputPawn::DoJumpStart);',         // input mapping that happens to share the name
+      '\tIn->BindAxis("Move", this, &AInputPawn::DoJumpStart);',
+      '}',
+      'void AInputPawn::Landed(const FHitResult& Hit) { OnInteractInput(); }',
+      'void AInputPawn::PossessedBy(AController* C) { Super::PossessedBy(C); }',
+      'void AInputPawn::DoMove(float Right, float Forward) {}', 'void AInputPawn::DoJumpStart() {}',
+      'void AInputPawn::Move(const FInputActionValue& Value) { DoMove(0.f, 1.f); }',
+      'void AInputPawn::GiveAll() {}', 'void AInputPawn::AnimNotify_Step() {}', ''].join('\n'));
+    const s = await env.api.openProject({ root: env.src });
+    const h = s.files.find((f) => f.rel.endsWith('InputPawn.h'));
+    const pv = await env.api.batchRandomize({ mode: 'preview', fileIds: [h.id], seed: 11 });
+    const renamed = pv.mapping.map((m) => m.oldName).sort();
+    assert.deepStrictEqual(renamed, ['DoJumpStart', 'DoMove', 'Move', 'OnInteractInput'], 'only the project\'s own functions are renamed');
+    const kept = new Map(pv.skipped.map((k) => [k.name, k.group]));
+    for (const n of ['BeginPlay', 'SetupPlayerInputComponent', 'Landed', 'PossessedBy']) assert.strictEqual(kept.get(n), 'engine', n + ' is recognised as an engine function');
+    assert.strictEqual(kept.get('GiveAll'), 'exec'); assert.strictEqual(kept.get('AnimNotify_Step'), 'notify');
+    assert.ok(pv.skipped.every((k) => k.reason), 'every kept function says why');
+    await env.api.batchRandomize({ mode: 'apply', fileIds: [h.id], seed: 11 });
+    const to = (n) => pv.mapping.find((m) => m.oldName === n).newName;
+    const cpp = read(env.src, 'DemoProject/Private/InputPawn.cpp'), hdr = read(env.src, 'DemoProject/Public/InputPawn.h');
+    assert.ok(cpp.includes('void AInputPawn::BeginPlay()') && cpp.includes('Super::BeginPlay();') && hdr.includes('virtual void BeginPlay();'));
+    assert.ok(hdr.includes('virtual void SetupPlayerInputComponent(') && hdr.includes('void Landed(') && hdr.includes('void GiveAll();') && hdr.includes('void AnimNotify_Step();'));
+    assert.ok(cpp.includes('this, &AInputPawn::' + to('Move') + ');'), 'the bound function pointer follows');
+    assert.ok(cpp.includes('this, TEXT("' + to('DoJumpStart') + '"));'), 'a function bound by its name follows');
+    assert.ok(cpp.includes('BindAction("DoJumpStart", IE_Pressed, this, &AInputPawn::' + to('DoJumpStart') + ');'), 'the name of an input mapping stays');
+    assert.ok(cpp.includes('BindAxis("Move", this,'), 'the name of an axis mapping stays');
+    // the same protection applies to a single rename
+    const s2 = await env.api.openProject({ root: env.src });
+    const bp = s2.symbols.find((x) => x.name === 'BeginPlay' && x.owner === 'AInputPawn');
+    assert.ok((await env.api.analyze({ symbolId: 'm:AInputPawn::BeginPlay' })).symbol.block, 'BeginPlay without "override" cannot be renamed on its own either');
+    assert.ok(bp && !(await env.api.analyze({ symbolId: 'm:AInputPawn::' + to('DoMove') })).symbol.block, 'a new virtual function of the project stays renameable');
+  });
+
+  await test('Core redirects: renaming twice does not leave a chain', async () => {
+    const env = fresh(); await env.api.openProject({ root: env.src });
+    const p1 = await env.api.batchRandomize({ mode: 'preview', seed: 1 }); await env.api.batchRandomize({ mode: 'apply', seed: 1 });
+    const p2 = await env.api.batchRandomize({ mode: 'preview', seed: 2 }); await env.api.batchRandomize({ mode: 'apply', seed: 2 });
+    const ini = read(env.root, path.join('Config', 'DefaultEngine.ini'));
+    const pairs = [...ini.matchAll(/\+FunctionRedirects=\(OldName="([^"]+)",NewName="([^"]+)"\)/g)].map((m) => [m[1], m[2]]);
+    const olds = new Set(pairs.map((x) => x[0]));
+    assert.ok(pairs.length > 0);
+    for (const [from, to] of pairs) assert.ok(!olds.has(to), 'the target of ' + from + ' is not redirected again');
+    // the very first name leads straight to the current one
+    const first = p1.mapping.find((m) => m.reflected && m.redirect);
+    const mid = first.newName, last = p2.mapping.find((m) => m.oldName === mid).newName;
+    const start = /OldName="([^"]+)"/.exec(first.redirect)[1];
+    assert.ok(pairs.some(([from, to]) => from === start && to.endsWith('.' + last)), 'original name points at the final name');
+  });
+
   await test('Batch: a file changed on disk is noticed before applying', async () => {
     const env = fresh(); await env.api.openProject({ root: env.src });
     await env.api.batchRandomize({ mode: 'preview', seed: 3 });
